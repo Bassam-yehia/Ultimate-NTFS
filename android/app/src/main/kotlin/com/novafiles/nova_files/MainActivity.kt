@@ -206,11 +206,19 @@ class MainActivity : FlutterActivity() {
             }
             "commitUsbWriteSession" -> {
                 val sessionId = call.argument<String>("sessionId") ?: ""
-                usbCoordinator.commitUsbWriteSession(sessionId)
+                val modifiedMs = call.argument<Number>("modifiedMs")?.toLong()
+                usbCoordinator.commitUsbWriteSession(sessionId, modifiedMs)
             }
             "abortUsbWriteSession" -> {
                 val sessionId = call.argument<String>("sessionId") ?: ""
                 usbCoordinator.abortUsbWriteSession(sessionId)
+                null
+            }
+            "setUsbModifiedTime" -> {
+                val volId = call.argument<String>("volumeId") ?: ""
+                val path = call.argument<String>("path") ?: ""
+                val modifiedMs = call.argument<Number>("modifiedMs")?.toLong() ?: 0L
+                usbCoordinator.setUsbModifiedTime(volId, path, modifiedMs)
                 null
             }
             "queryMediaCategory" -> {

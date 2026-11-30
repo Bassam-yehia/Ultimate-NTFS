@@ -25,6 +25,7 @@ class StorageOverviewController extends ChangeNotifier {
   List<AttachedUsbHardware> _usbDevices = const [];
   final Map<int, String> _usbWarnings = {};
   final Set<int> _mountingDeviceIds = {};
+  final Set<int> _ejectingDeviceIds = {};
   Future<void>? _inFlightRefresh;
   DateTime? _lastRefreshAt;
 
@@ -44,6 +45,8 @@ class StorageOverviewController extends ChangeNotifier {
   List<AttachedUsbHardware> get usbDevices => _usbDevices;
 
   bool isMountingDevice(int deviceId) => _mountingDeviceIds.contains(deviceId);
+  bool isEjectingDevice(int? deviceId) =>
+      deviceId != null && _ejectingDeviceIds.contains(deviceId);
 
   List<AttachedUsbHardware> get unmountedUsbDevices {
     final mountedDeviceIds = _volumes
@@ -145,8 +148,21 @@ class StorageOverviewController extends ChangeNotifier {
   }
 
   Future<void> ejectVolume(StorageVolumeInfo volume) async {
-    await _repository.ejectVolume(volume);
-    await refresh();
+    final devId = volume.usbDeviceId;
+    if (devId != null) {
+      if (_ejectingDeviceIds.contains(devId)) return;
+      _ejectingDeviceIds.add(devId);
+      notifyListeners();
+    }
+    try {
+      await _repository.ejectVolume(volume);
+      await refresh(silent: true);
+    } finally {
+      if (devId != null) {
+        _ejectingDeviceIds.remove(devId);
+        notifyListeners();
+      }
+    }
   }
 
   Future<StorageVolumeInfo?> linkSafDirectory() async {

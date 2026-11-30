@@ -1,6 +1,5 @@
 #include "ntfs_volume_engine.h"
 
-#include <android/log.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -9,14 +8,21 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#ifdef __ANDROID__
+#include <android/log.h>
 #define LOG_TAG "NovaNtfsEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#else
+#define LOGI(...) do { fprintf(stderr, "[NovaNtfsEngine] "); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
+#define LOGW(...) do { fprintf(stderr, "[NovaNtfsEngine WARN] "); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
+#endif
 
 #include "ntfs-3g/attrib.h"
 #include "ntfs-3g/dir.h"
 #include "ntfs-3g/inode.h"
 #include "ntfs-3g/layout.h"
+#include "ntfs-3g/logfile.h"
 #include "ntfs-3g/ntfstime.h"
 #include "ntfs-3g/unistr.h"
 #include "ntfs-3g/volume.h"
@@ -73,10 +79,80 @@ static int validate_entry_name(const char *name) {
     return 0;
 }
 
+static void diagnose_readonly_cause(ntfs_volume *vol, int hiber, NovaNtfsMountInfo *out_info) {
+    if (hiber < 0) {
+        out_info->status = NOVA_MOUNT_READONLY_HIBERNATED;
+        out_info->health_code = NOVA_HEALTH_HIBERNATED_OR_CACHE;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "hiberfil.sys active hibernation signature detected (errno=%d)", errno);
+        return;
+    }
+    if (vol->flags & VOLUME_IS_DIRTY) {
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_DIRTY_VOLUME;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "$Volume dirty flag set (vol_flags=0x%04x); requires chkdsk on Windows",
+                (unsigned int)vol->flags);
+        return;
+    }
+
+    ntfs_inode *log_ni = ntfs_inode_open(vol, FILE_LogFile);
+    if (!log_ni) {
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_CORRUPT;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "Unable to inspect $LogFile inode (errno=%d)", errno);
+        return;
+    }
+    ntfs_attr *log_na = ntfs_attr_open(log_ni, AT_DATA, AT_UNNAMED, 0);
+    if (!log_na) {
+        ntfs_inode_close(log_ni);
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_CORRUPT;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "Unable to open $LogFile/$DATA attribute (errno=%d)", errno);
+        return;
+    }
+
+    RESTART_PAGE_HEADER *rp = NULL;
+    BOOL checked = ntfs_check_logfile(log_na, &rp);
+    BOOL clean = checked ? ntfs_is_logfile_clean(log_na, rp) : FALSE;
+    int major = rp ? (int)sle16_to_cpu(rp->major_ver) : -1;
+    int minor = rp ? (int)sle16_to_cpu(rp->minor_ver) : -1;
+
+    free(rp);
+    ntfs_attr_close(log_na);
+    ntfs_inode_close(log_ni);
+
+    if (!checked) {
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_CORRUPT;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "$LogFile header verification failed or corrupted");
+    } else if (!clean && major == 2 && minor == 0) {
+        out_info->status = NOVA_MOUNT_READONLY_HIBERNATED;
+        out_info->health_code = NOVA_HEALTH_HIBERNATED_OR_CACHE;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "Windows $LogFile v2.0 metadata cache is uncheckpointed");
+    } else if (!clean) {
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_DIRTY_LOGFILE;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "$LogFile v%d.%d journal is unclean (improper ejection)", major, minor);
+    } else {
+        out_info->status = NOVA_MOUNT_READONLY_DIRTY;
+        out_info->health_code = NOVA_HEALTH_UNSUPPORTED;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "Volume mounted read-only (vol_flags=0x%04x)", (unsigned int)vol->flags);
+    }
+}
+
 NovaNtfsVolume *nova_ntfs_mount(const NovaBlockOps *ops, int force_rw, NovaNtfsMountInfo *out_info) {
+    (void)force_rw; /* Never bypass dirty-volume safety protections with forceful mount flags. */
     if (!ops || !out_info) return NULL;
     memset(out_info, 0, sizeof(*out_info));
     out_info->status = NOVA_MOUNT_ERR_IO;
+    out_info->health_code = NOVA_HEALTH_UNSUPPORTED;
 
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -90,21 +166,35 @@ NovaNtfsVolume *nova_ntfs_mount(const NovaBlockOps *ops, int force_rw, NovaNtfsM
         return NULL;
     }
 
-    ntfs_mount_flags flags = force_rw ? NTFS_MNT_RECOVER : NTFS_MNT_MAY_RDONLY;
-    ntfs_volume *vol = ntfs_device_mount(dev, flags);
+    /* Always mount with NTFS_MNT_MAY_RDONLY: healthy clean drives get R/W; dirty/hibernated safely fall back RO. */
+    ntfs_volume *vol = ntfs_device_mount(dev, NTFS_MNT_MAY_RDONLY);
     if (!vol) {
-        if (errno == EINVAL) out_info->status = NOVA_MOUNT_ERR_NOT_NTFS;
-        else if (errno == EIO) out_info->status = NOVA_MOUNT_ERR_CORRUPT;
-        else out_info->status = NOVA_MOUNT_ERR_IO;
-        LOGW("ntfs_device_mount failed (force_rw=%d, errno=%d: %s)", force_rw, errno, strerror(errno));
+        int err = errno;
+        if (err == EINVAL) {
+            out_info->status = NOVA_MOUNT_ERR_NOT_NTFS;
+            out_info->health_code = NOVA_HEALTH_UNSUPPORTED;
+            snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                    "Invalid NTFS boot sector or unsupported partition format");
+        } else if (err == EIO) {
+            out_info->status = NOVA_MOUNT_ERR_CORRUPT;
+            out_info->health_code = NOVA_HEALTH_CORRUPT;
+            snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                    "NTFS structural check failed ($MFT/$MFTMirr/$Bitmap I/O or integrity error)");
+        } else {
+            out_info->status = NOVA_MOUNT_ERR_IO;
+            out_info->health_code = NOVA_HEALTH_UNSUPPORTED;
+            snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                    "NTFS mount failed (errno=%d: %s)", err, strerror(err));
+        }
+        LOGW("ntfs_device_mount failed (errno=%d: %s)", err, strerror(err));
         ntfs_device_free(dev);
         nova_block_device_destroy(blk);
         return NULL;
     }
 
-    /* Respect explicit VOLUME_IS_DIRTY flag from $Volume unless user forced recovery RW. */
-    if (!force_rw && !NVolReadOnly(vol) && (vol->flags & VOLUME_IS_DIRTY)) {
-        LOGW("$Volume VOLUME_IS_DIRTY flag set; forcing read-only safety mount");
+    /* Enforce read-only safety if $Volume carries VOLUME_IS_DIRTY or chkdsk flags. */
+    if (!NVolReadOnly(vol) && (vol->flags & (VOLUME_IS_DIRTY | VOLUME_CHKDSK_UNDERWAY))) {
+        LOGW("$Volume safety flags set (0x%04x); enforcing read-only mount", (unsigned int)vol->flags);
         NVolSetReadOnly(vol);
     }
 
@@ -125,6 +215,7 @@ NovaNtfsVolume *nova_ntfs_mount(const NovaBlockOps *ops, int force_rw, NovaNtfsM
     out_info->free_bytes = vol->free_clusters >= 0
             ? vol->free_clusters * (int64_t)vol->cluster_size
             : 0;
+    out_info->volume_flags = (uint32_t)vol->flags;
     if (vol->vol_name && vol->vol_name[0] != '\0') {
         snprintf(out_info->volume_label, sizeof(out_info->volume_label), "%s", vol->vol_name);
     } else {
@@ -135,27 +226,52 @@ NovaNtfsVolume *nova_ntfs_mount(const NovaBlockOps *ops, int force_rw, NovaNtfsM
     out_info->is_read_only = NVolReadOnly(vol) ? 1 : 0;
     if (out_info->is_read_only) {
         hiber = ntfs_volume_check_hiberfile(vol, 0);
-        out_info->status = (hiber < 0)
-                ? NOVA_MOUNT_READONLY_HIBERNATED
-                : NOVA_MOUNT_READONLY_DIRTY;
+        diagnose_readonly_cause(vol, hiber, out_info);
     } else {
         out_info->status = NOVA_MOUNT_OK;
+        out_info->health_code = NOVA_HEALTH_HEALTHY;
+        snprintf(out_info->diagnostic, sizeof(out_info->diagnostic),
+                "Healthy NTFS volume (v%u.%u, read-write enabled)",
+                (unsigned int)vol->major_ver, (unsigned int)vol->minor_ver);
     }
 
     clock_gettime(CLOCK_MONOTONIC, &t1);
     long elapsed_ms = ((t1.tv_sec - t0.tv_sec) * 1000L) + ((t1.tv_nsec - t0.tv_nsec) / 1000000L);
-    LOGI("Mounted NTFS '%s' in %ldms (ro=%d, status=%d, vol_flags=0x%x, hiber=%d, total=%lld, free=%lld)",
+    LOGI("Mounted NTFS '%s' in %ldms (ro=%d, status=%d, health=%d, vol_flags=0x%x, hiber=%d, diag='%s')",
             out_info->volume_label, elapsed_ms, out_info->is_read_only, (int)out_info->status,
-            (unsigned int)vol->flags, hiber, (long long)out_info->total_bytes, (long long)out_info->free_bytes);
+            out_info->health_code, (unsigned int)vol->flags, hiber, out_info->diagnostic);
     return handle;
 }
 
-void nova_ntfs_unmount(NovaNtfsVolume *handle) {
-    if (!handle) return;
+int nova_ntfs_sync(NovaNtfsVolume *handle) {
+    if (!handle || !handle->vol) return -EINVAL;
+    pthread_mutex_lock(&handle->lock);
+    int rc = 0;
+    if (handle->vol->lcnbmp_ni && NInoDirty(handle->vol->lcnbmp_ni)) {
+        if (ntfs_inode_sync(handle->vol->lcnbmp_ni) != 0) rc = errno ? -errno : -EIO;
+    }
+    if (handle->vol->mft_ni && NInoDirty(handle->vol->mft_ni)) {
+        if (ntfs_inode_sync(handle->vol->mft_ni) != 0 && rc == 0) rc = errno ? -errno : -EIO;
+    }
+    if (handle->vol->mftmirr_ni && NInoDirty(handle->vol->mftmirr_ni)) {
+        if (ntfs_inode_sync(handle->vol->mftmirr_ni) != 0 && rc == 0) rc = errno ? -errno : -EIO;
+    }
+    if (ntfs_device_sync(handle->dev) != 0 && rc == 0) {
+        rc = errno ? -errno : -EIO;
+    }
+    pthread_mutex_unlock(&handle->lock);
+    return rc;
+}
+
+int nova_ntfs_unmount(NovaNtfsVolume *handle) {
+    if (!handle) return 0;
+    int rc = 0;
     pthread_mutex_lock(&handle->lock);
     if (handle->vol) {
-        /* ntfs_umount internally calls ntfs_device_free(vol->dev). */
-        ntfs_umount(handle->vol, FALSE);
+        /* __ntfs_volume_release syncs metadata, calls dev->d_ops->sync, closes dev, and frees dev. */
+        if (ntfs_umount(handle->vol, FALSE) != 0) {
+            rc = errno ? -errno : -EIO;
+        }
         handle->vol = NULL;
         handle->dev = NULL;
     } else if (handle->dev) {
@@ -169,6 +285,7 @@ void nova_ntfs_unmount(NovaNtfsVolume *handle) {
     pthread_mutex_unlock(&handle->lock);
     pthread_mutex_destroy(&handle->lock);
     free(handle);
+    return rc;
 }
 
 int nova_ntfs_refresh_stats(NovaNtfsVolume *handle, int64_t *out_total, int64_t *out_free) {
@@ -445,6 +562,33 @@ int nova_ntfs_truncate_file(NovaNtfsVolume *handle, const char *path, int64_t ne
     if (err == 0) ntfs_inode_update_times(ni, NTFS_UPDATE_MCTIME);
     ntfs_attr_close(na);
     ntfs_inode_close(ni);
+    ntfs_device_sync(handle->dev);
+    pthread_mutex_unlock(&handle->lock);
+    return err;
+}
+
+int nova_ntfs_set_mtime(NovaNtfsVolume *handle, const char *path, int64_t modified_ms) {
+    if (!handle || !handle->vol || !path || modified_ms <= 0) return -EINVAL;
+    pthread_mutex_lock(&handle->lock);
+    if (NVolReadOnly(handle->vol)) {
+        pthread_mutex_unlock(&handle->lock);
+        return -EROFS;
+    }
+    ntfs_inode *ni = ntfs_pathname_to_inode(handle->vol, NULL, path);
+    if (!ni) {
+        int err = errno ? -errno : -ENOENT;
+        pthread_mutex_unlock(&handle->lock);
+        return err;
+    }
+    struct timespec ts;
+    ts.tv_sec = (time_t)(modified_ms / 1000LL);
+    ts.tv_nsec = (long)((modified_ms % 1000LL) * 1000000LL);
+    ni->last_data_change_time = timespec2ntfs(ts);
+    ni->last_mft_change_time = ntfs_current_time();
+    NInoFileNameSetDirty(ni);
+    NInoSetDirty(ni);
+    int rc = ntfs_inode_close(ni);
+    int err = rc != 0 ? (errno ? -errno : -EIO) : 0;
     ntfs_device_sync(handle->dev);
     pthread_mutex_unlock(&handle->lock);
     return err;

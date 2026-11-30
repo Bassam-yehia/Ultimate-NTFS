@@ -1,5 +1,6 @@
 package com.novafiles.nova_files
 
+import com.novafiles.nova_files.usb.NtfsMountException
 import com.novafiles.nova_files.usb.UsbInitDiagnostics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,5 +109,35 @@ class UsbInitDiagnosticsTest {
         assertTrue(caught is IOException)
         assertEquals(2, attempts)
         assertEquals(listOf(150L), delays)
+    }
+
+    @Test
+    fun retryUsbInitDoesNotRetryNtfsMountException() {
+        var attempts = 0
+        val delays = mutableListOf<Long>()
+        val mountErr = NtfsMountException(
+            statusCode = -1,
+            healthCode = 4,
+            diagnostic = "\$MFT/\$MFTMirr mismatch; run chkdsk /f",
+        )
+
+        assertFalse(UsbInitDiagnostics.isTransientScsiOrUsbFailure(mountErr))
+
+        var caught: Throwable? = null
+        try {
+            UsbInitDiagnostics.retryUsbInit(
+                backoffMs = longArrayOf(150L, 350L),
+                sleep = { delays.add(it) },
+            ) {
+                attempts++
+                throw mountErr
+            }
+        } catch (t: Throwable) {
+            caught = t
+        }
+
+        assertTrue(caught is NtfsMountException)
+        assertEquals(1, attempts)
+        assertTrue(delays.isEmpty())
     }
 }

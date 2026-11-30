@@ -293,6 +293,7 @@ class FileTransferService {
         ),
         expectedLength: item.sizeBytes,
         overwrite: overwrite,
+        modifiedAt: item.entry.modifiedAt,
         cancelToken: cancelToken,
         onProgress: (written) {
           onProgress?.call(

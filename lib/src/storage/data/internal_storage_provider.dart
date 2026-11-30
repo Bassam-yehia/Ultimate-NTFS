@@ -286,6 +286,7 @@ class InternalStorageProvider implements StorageProvider {
     Stream<List<int>> data, {
     int? expectedLength,
     bool overwrite = false,
+    DateTime? modifiedAt,
     CancellationToken? cancelToken,
     void Function(int bytesWritten)? onProgress,
   }) async {
@@ -329,6 +330,11 @@ class InternalStorageProvider implements StorageProvider {
         await dstFile.delete();
       }
       await tmpFile.rename(dstFull);
+      if (modifiedAt != null) {
+        try {
+          await File(dstFull).setLastModified(modifiedAt);
+        } catch (_) {}
+      }
 
       final result = await stat(volume, dstVirtual);
       if (result == null) {

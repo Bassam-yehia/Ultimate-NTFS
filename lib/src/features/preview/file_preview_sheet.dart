@@ -11,13 +11,15 @@ import '../../storage/domain/storage_volume.dart';
 import '../../storage/domain/transfer_models.dart';
 import '../../storage/services/favorites_recent_service.dart';
 import '../../storage/services/storage_repository.dart';
+import '../transfer/transfer_controller.dart';
 
-/// Shows file/folder metadata, folder size calculation, and lightweight built-in previews.
+/// Shows file/folder metadata, folder size calculation, and lightweight built-in previews & editing.
 Future<void> showEntryDetailsSheet({
   required BuildContext context,
   required StorageVolumeInfo volume,
   required FileEntry entry,
   VoidCallback? onExtractZip,
+  VoidCallback? onFileSaved,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -27,6 +29,7 @@ Future<void> showEntryDetailsSheet({
       volume: volume,
       entry: entry,
       onExtractZip: onExtractZip,
+      onFileSaved: onFileSaved,
     ),
   );
 }
@@ -35,11 +38,13 @@ class _EntryDetailsSheet extends StatefulWidget {
   final StorageVolumeInfo volume;
   final FileEntry entry;
   final VoidCallback? onExtractZip;
+  final VoidCallback? onFileSaved;
 
   const _EntryDetailsSheet({
     required this.volume,
     required this.entry,
     this.onExtractZip,
+    this.onFileSaved,
   });
 
   @override
@@ -47,24 +52,35 @@ class _EntryDetailsSheet extends StatefulWidget {
 }
 
 class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
+  late FileEntry _currentEntry;
   int? _calculatedFolderBytes;
   bool _calculatingSize = false;
   Uint8List? _imageBytes;
   String? _textPreview;
   String? _previewError;
   bool _loadingPreview = false;
+  bool _isEditing = false;
+  bool _isSaving = false;
+  final TextEditingController _editCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    if (!widget.entry.isDirectory &&
-        (widget.entry.isImage || widget.entry.isTextPreviewable)) {
+    _currentEntry = widget.entry;
+    if (!_currentEntry.isDirectory &&
+        (_currentEntry.isImage || _currentEntry.isTextPreviewable)) {
       _loadPreview();
     }
   }
 
+  @override
+  void dispose() {
+    _editCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadPreview() async {
-    if (widget.entry.sizeBytes > 12 * 1024 * 1024) return;
+    if (_currentEntry.sizeBytes > 12 * 1024 * 1024) return;
     setState(() {
       _loadingPreview = true;
       _previewError = null;
@@ -75,22 +91,76 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
       final chunks = <int>[];
       await for (final chunk in provider.openReadStream(
         widget.volume,
-        widget.entry.path,
+        _currentEntry.path,
       )) {
         chunks.addAll(chunk);
         if (chunks.length > 12 * 1024 * 1024) break;
       }
       final data = Uint8List.fromList(chunks);
       if (!mounted) return;
-      if (widget.entry.isImage) {
+      if (_currentEntry.isImage) {
         setState(() => _imageBytes = data);
-      } else if (widget.entry.isTextPreviewable) {
-        setState(() => _textPreview = utf8.decode(data, allowMalformed: true));
+      } else if (_currentEntry.isTextPreviewable) {
+        final decoded = utf8.decode(data, allowMalformed: true);
+        setState(() {
+          _textPreview = decoded;
+          _editCtrl.text = decoded;
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _previewError = e.toString());
     } finally {
       if (mounted) setState(() => _loadingPreview = false);
+    }
+  }
+
+  Future<void> _saveEditedText() async {
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    TransferController? transfer;
+    try {
+      transfer = context.read<TransferController>();
+    } catch (_) {
+      transfer = null;
+    }
+    transfer?.beginEditSave();
+
+    try {
+      final repo = context.read<StorageRepository>();
+      final provider = repo.providerFor(widget.volume);
+      final encoded = Uint8List.fromList(utf8.encode(_editCtrl.text));
+      final updated = await provider.writeStream(
+        widget.volume,
+        Formatters.parentPath(_currentEntry.path),
+        _currentEntry.name,
+        Stream<List<int>>.value(encoded),
+        expectedLength: encoded.length,
+        overwrite: true,
+        modifiedAt: DateTime.now(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentEntry = updated;
+        _textPreview = _editCtrl.text;
+        _isEditing = false;
+      });
+      widget.onFileSaved?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved ${_currentEntry.name} (${Formatters.formatBytes(updated.sizeBytes)}) to ${widget.volume.filesystemFormat}.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Save failed: $e')),
+        );
+      }
+    } finally {
+      transfer?.endEditSave();
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -100,7 +170,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
       final repo = context.read<StorageRepository>();
       final bytes = await repo.calculateFolderSize(
         widget.volume,
-        widget.entry.path,
+        _currentEntry.path,
         cancelToken: CancellationToken(),
       );
       if (mounted) setState(() => _calculatedFolderBytes = bytes);
@@ -119,24 +189,34 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final favService = context.watch<UserStoragePreferences>();
-    final isFav = favService.isFavorite(widget.volume.id, widget.entry.path);
+    final isFav = favService.isFavorite(widget.volume.id, _currentEntry.path);
     final repo = context.read<StorageRepository>();
+    final canEditText = !_currentEntry.isDirectory &&
+        _currentEntry.isTextPreviewable &&
+        !widget.volume.isReadOnly &&
+        !_currentEntry.isReadOnly &&
+        _textPreview != null;
 
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.62,
+      initialChildSize: 0.68,
       minChildSize: 0.4,
-      maxChildSize: 0.92,
+      maxChildSize: 0.94,
       builder: (context, scrollController) {
         return ListView(
           controller: scrollController,
-          padding: const EdgeInsets.all(AppSpacing.md),
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.md,
+            AppSpacing.md,
+            MediaQuery.viewInsetsOf(context).bottom + AppSpacing.md,
+          ),
           children: [
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    widget.entry.name,
+                    _currentEntry.name,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -148,7 +228,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                     isFav ? Icons.star_rounded : Icons.star_outline_rounded,
                     color: isFav ? Colors.amber : null,
                   ),
-                  onPressed: () => favService.toggleFavorite(widget.entry),
+                  onPressed: () => favService.toggleFavorite(_currentEntry),
                 ),
               ],
             ),
@@ -168,6 +248,49 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                   cacheWidth: 900,
                 ),
               )
+            else if (_isEditing) ...[
+              TextField(
+                controller: _editCtrl,
+                maxLines: 10,
+                minLines: 6,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                ),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'Edit file contents',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: _isSaving
+                        ? null
+                        : () {
+                            setState(() {
+                              _editCtrl.text = _textPreview ?? '';
+                              _isEditing = false;
+                            });
+                          },
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  FilledButton.icon(
+                    onPressed: _isSaving ? null : _saveEditedText,
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_rounded),
+                    label: Text(_isSaving ? 'Saving...' : 'Save to Drive'),
+                  ),
+                ],
+              ),
+            ]
             else if (_textPreview != null)
               Container(
                 constraints: const BoxConstraints(maxHeight: 220),
@@ -194,30 +317,30 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
               ),
             const SizedBox(height: AppSpacing.md),
             _MetadataRow(label: 'Storage', value: '${widget.volume.label} (${widget.volume.filesystemFormat})'),
-            _MetadataRow(label: 'Path', value: widget.entry.path),
+            _MetadataRow(label: 'Path', value: _currentEntry.path),
             _MetadataRow(
               label: 'Type',
-              value: widget.entry.isDirectory
+              value: _currentEntry.isDirectory
                   ? 'Folder'
-                  : (widget.entry.extension.isEmpty
+                  : (_currentEntry.extension.isEmpty
                       ? 'File'
-                      : '${widget.entry.extension.toUpperCase()} file'),
+                      : '${_currentEntry.extension.toUpperCase()} file'),
             ),
             _MetadataRow(
               label: 'Size',
-              value: widget.entry.isDirectory
+              value: _currentEntry.isDirectory
                   ? (_calculatedFolderBytes != null
                       ? '${Formatters.formatBytes(_calculatedFolderBytes)} ($_calculatedFolderBytes bytes)'
                       : 'Tap Calculate below')
-                  : '${Formatters.formatBytes(widget.entry.sizeBytes)} (${widget.entry.sizeBytes} bytes)',
+                  : '${Formatters.formatBytes(_currentEntry.sizeBytes)} (${_currentEntry.sizeBytes} bytes)',
             ),
             _MetadataRow(
               label: 'Modified',
-              value: Formatters.formatDateTime(widget.entry.modifiedAt),
+              value: Formatters.formatDateTime(_currentEntry.modifiedAt),
             ),
             _MetadataRow(
               label: 'Access',
-              value: widget.volume.isReadOnly || widget.entry.isReadOnly
+              value: widget.volume.isReadOnly || _currentEntry.isReadOnly
                   ? 'Read-only'
                   : 'Read / Write',
             ),
@@ -226,7 +349,13 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
               children: [
-                if (widget.entry.isDirectory)
+                if (canEditText && !_isEditing)
+                  FilledButton.icon(
+                    onPressed: () => setState(() => _isEditing = true),
+                    icon: const Icon(Icons.edit_rounded),
+                    label: const Text('Edit File'),
+                  ),
+                if (_currentEntry.isDirectory)
                   FilledButton.tonalIcon(
                     onPressed: _calculatingSize ? null : _calculateFolderSize,
                     icon: const Icon(Icons.calculate_outlined),
@@ -234,26 +363,26 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                       _calculatingSize ? 'Calculating...' : 'Calculate Size',
                     ),
                   ),
-                if (!widget.entry.isDirectory)
+                if (!_currentEntry.isDirectory)
                   FilledButton.icon(
                     onPressed: () async {
                       Navigator.of(context).pop();
-                      await favService.recordRecentAccess(widget.entry);
-                      await repo.openExternal(widget.entry);
+                      await favService.recordRecentAccess(_currentEntry);
+                      await repo.openExternal(_currentEntry);
                     },
                     icon: const Icon(Icons.open_in_new_rounded),
                     label: const Text('Open With'),
                   ),
-                if (!widget.entry.isDirectory)
+                if (!_currentEntry.isDirectory)
                   FilledButton.tonalIcon(
                     onPressed: () async {
                       Navigator.of(context).pop();
-                      await repo.shareEntries([widget.entry]);
+                      await repo.shareEntries([_currentEntry]);
                     },
                     icon: const Icon(Icons.share_rounded),
                     label: const Text('Share'),
                   ),
-                if (widget.entry.isZipArchive && widget.onExtractZip != null)
+                if (_currentEntry.isZipArchive && widget.onExtractZip != null)
                   FilledButton.tonalIcon(
                     onPressed: () {
                       Navigator.of(context).pop();

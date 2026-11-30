@@ -61,6 +61,7 @@ abstract interface class StorageProvider {
     Stream<List<int>> data, {
     int? expectedLength,
     bool overwrite = false,
+    DateTime? modifiedAt,
     CancellationToken? cancelToken,
     void Function(int bytesWritten)? onProgress,
   });

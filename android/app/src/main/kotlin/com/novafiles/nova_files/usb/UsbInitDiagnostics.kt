@@ -53,6 +53,7 @@ object UsbInitDiagnostics {
             val cls = t::class.java.simpleName
             val msg = t.message.orEmpty().lowercase()
             if (
+                cls == "NtfsMountException" ||
                 cls == "MediaNotInserted" ||
                 cls == "UnsupportedPartitionTableException" ||
                 cls == "UnsupportedFileSystemException" ||

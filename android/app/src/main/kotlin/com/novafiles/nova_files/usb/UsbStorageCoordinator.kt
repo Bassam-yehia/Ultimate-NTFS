@@ -24,6 +24,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 class NativeStorageException(
     val code: String,
@@ -93,8 +94,10 @@ class UsbStorageCoordinator(
     private val writeSessions = ConcurrentHashMap<String, WriteSession>()
     private val pendingPermissionCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
     /** Hardware keys the user mounted (and has not ejected), allowing silent remount if USB suspends on screen lock. */
-    private val desiredMountedDrives = ConcurrentHashMap<String, Boolean>()
+    private val desiredMountedDrives = ConcurrentHashMap.newKeySet<String>()
     private val autoRemountBlockedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val ejectingDeviceIds = ConcurrentHashMap.newKeySet<Int>()
+    private val activeIoCountByDevice = ConcurrentHashMap<Int, AtomicInteger>()
     private var receiverRegistered = false
 
     private val usbReceiver = object : BroadcastReceiver() {
@@ -265,14 +268,13 @@ class UsbStorageCoordinator(
             }
         }
         for (dev in attachedDevices) {
-            if (deviceSessions.containsKey(dev.deviceId)) continue
+            if (deviceSessions.containsKey(dev.deviceId) || ejectingDeviceIds.contains(dev.deviceId)) continue
             val info = inspectUsbInterface(dev)
             if (!info.isMassStorage) continue
             val key = usbHardwareKey(dev)
-            val savedForceRw = desiredMountedDrives[key]
-            if (savedForceRw != null && usbManager.hasPermission(dev) && !autoRemountBlockedKeys.contains(key)) {
+            if (desiredMountedDrives.contains(key) && usbManager.hasPermission(dev) && !autoRemountBlockedKeys.contains(key)) {
                 try {
-                    mountUsbDevice(dev.deviceId, savedForceRw)
+                    mountUsbDevice(dev.deviceId, false)
                 } catch (_: Throwable) {
                     autoRemountBlockedKeys.add(key)
                 }
@@ -353,6 +355,8 @@ class UsbStorageCoordinator(
     }
 
     fun mountUsbDevice(deviceId: Int, forceReadWriteNtfs: Boolean): List<Map<String, Any?>> = synchronized(mountLock) {
+        @Suppress("UNUSED_VARIABLE")
+        val unusedForceFlag = forceReadWriteNtfs // Safety policy: never force-clear dirty volumes.
         val usbDevice = usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }
             ?: throw NativeStorageException("USB_DISCONNECTED", "USB device not found or disconnected.")
 
@@ -371,9 +375,9 @@ class UsbStorageCoordinator(
         val hwKey = usbHardwareKey(usbDevice)
         autoRemountBlockedKeys.remove(hwKey)
 
-        // Return existing mount without re-scanning unless user is explicitly forcing RW upgrade.
+        // Return existing mount without re-scanning if already mounted cleanly.
         val existingSession = deviceSessions[deviceId]
-        if (existingSession != null && !forceReadWriteNtfs) {
+        if (existingSession != null) {
             val existingVols = mountedVolumes.values
                 .filter { it.deviceId == deviceId }
                 .sortedBy { it.partitionIndex }
@@ -383,7 +387,7 @@ class UsbStorageCoordinator(
             }
         }
 
-        // Re-mount cleanly if already open (e.g., user chose Force Read/Write on dirty NTFS).
+        // Cleanly clear any stale partial state if needed.
         val closedExisting = closeDeviceSession(deviceId)
         if (closedExisting) {
             try {
@@ -423,7 +427,6 @@ class UsbStorageCoordinator(
                                 "USB device disconnected during SCSI initialization."
                             )
                     }
-                    NtfsMountOptions.forceReadWrite.set(forceReadWriteNtfs)
                     NovaUsbCommunicationCreator.forceBotResetOnOpen.set(attempt > 0)
                     try {
                         candidate.init()
@@ -432,7 +435,6 @@ class UsbStorageCoordinator(
                         runCatching { candidate.close() }
                         throw t
                     } finally {
-                        NtfsMountOptions.forceReadWrite.set(false)
                         NovaUsbCommunicationCreator.forceBotResetOnOpen.set(false)
                     }
                 }
@@ -467,7 +469,7 @@ class UsbStorageCoordinator(
                 }
 
                 if (mountedMaps.isNotEmpty()) {
-                    desiredMountedDrives[hwKey] = forceReadWriteNtfs
+                    desiredMountedDrives.add(hwKey)
                     return mountedMaps
                 }
                 closeDeviceSession(deviceId)
@@ -482,6 +484,11 @@ class UsbStorageCoordinator(
         }
 
         if (lastError != null) {
+            val mountEx = generateSequence(lastError) { it.cause }.filterIsInstance<NtfsMountException>().firstOrNull()
+            if (mountEx != null) {
+                val code = if (mountEx.healthCode == 4) "CORRUPT_NTFS" else "UNSUPPORTED_FS"
+                throw NativeStorageException(code, mountEx.diagnostic)
+            }
             val (code, message) = UsbInitDiagnostics.classifyInitFailure(lastError, hasOsRemovable)
             throw NativeStorageException(code, message)
         }
@@ -489,17 +496,107 @@ class UsbStorageCoordinator(
         return mountedMaps
     }
 
+    /**
+     * Safely ejects an attached USB storage device:
+     * 1. Rejects new filesystem requests for this device.
+     * 2. Verifies no write sessions or active I/O operations remain open.
+     * 3. Syncs filesystem metadata and unmounts NTFS cleanly (checking exit status).
+     * 4. Issues SCSI SYNCHRONIZE CACHE(10) over USB BOT before closing connection.
+     */
     fun ejectUsbDevice(deviceId: Int) = synchronized(mountLock) {
-        deviceSessions[deviceId]?.hardwareKey?.let { key ->
-            desiredMountedDrives.remove(key)
-            autoRemountBlockedKeys.remove(key)
+        val activeSessionsForDevice = writeSessions.values.any { session ->
+            mountedVolumes[session.volumeId]?.deviceId == deviceId
         }
-        usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }?.let { dev ->
-            val key = usbHardwareKey(dev)
-            desiredMountedDrives.remove(key)
-            autoRemountBlockedKeys.remove(key)
+        if (activeSessionsForDevice) {
+            throw NativeStorageException(
+                "TRANSFER_IN_PROGRESS",
+                "A file write or copy operation is currently running on this USB drive. Wait for it to finish or cancel it first."
+            )
         }
-        closeDeviceSession(deviceId)
+
+        ejectingDeviceIds.add(deviceId)
+        try {
+            val deadline = System.currentTimeMillis() + 4000L
+            while (true) {
+                val pending = activeIoCountByDevice[deviceId]?.get() ?: 0
+                if (pending <= 0) break
+                if (System.currentTimeMillis() >= deadline) {
+                    throw NativeStorageException(
+                        "TRANSFER_IN_PROGRESS",
+                        "Pending filesystem operations did not finish cleanly. Safe eject aborted to protect data."
+                    )
+                }
+                try {
+                    Thread.sleep(20L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw NativeStorageException("CANCELLED", "Safe eject interrupted.")
+                }
+            }
+
+            val volsToUnmount = mountedVolumes.values.filter { it.deviceId == deviceId }
+            for (vol in volsToUnmount) {
+                val fs = vol.fileSystem
+                if (fs is NtfsLibaumsFileSystem) {
+                    val syncRc = runCatching { fs.syncVolume() }.getOrElse { -5 }
+                    if (syncRc != 0) {
+                        throw NativeStorageException(
+                            "EJECT_FAILED",
+                            "Failed to synchronize NTFS metadata to disk (code=$syncRc). Volume kept mounted."
+                        )
+                    }
+                    val umountRc = fs.close()
+                    if (umountRc != 0) {
+                        throw NativeStorageException(
+                            "EJECT_FAILED",
+                            "Clean NTFS unmount failed (code=$umountRc). Check transfers before unplugging."
+                        )
+                    }
+                }
+                mountedVolumes.remove(vol.volumeId)
+            }
+
+            // Flush hardware controller write cache before releasing the USB BOT interface.
+            NovaUsbCommunicationCreator.flushScsiCacheForDevice(deviceId)
+
+            val session = deviceSessions.remove(deviceId)
+            try {
+                session?.device?.close()
+            } catch (t: Throwable) {
+                throw NativeStorageException(
+                    "EJECT_FAILED",
+                    "USB interface close failed: ${t.message}"
+                )
+            }
+
+            session?.hardwareKey?.let { key ->
+                desiredMountedDrives.remove(key)
+                autoRemountBlockedKeys.remove(key)
+            }
+            usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }?.let { dev ->
+                val key = usbHardwareKey(dev)
+                desiredMountedDrives.remove(key)
+                autoRemountBlockedKeys.remove(key)
+            }
+        } finally {
+            ejectingDeviceIds.remove(deviceId)
+        }
+    }
+
+    private inline fun <T> withDeviceIo(deviceId: Int, block: () -> T): T {
+        if (ejectingDeviceIds.contains(deviceId)) {
+            throw NativeStorageException("USB_EJECTING", "USB drive is currently being safely ejected.")
+        }
+        val counter = activeIoCountByDevice.computeIfAbsent(deviceId) { AtomicInteger(0) }
+        counter.incrementAndGet()
+        try {
+            if (ejectingDeviceIds.contains(deviceId)) {
+                throw NativeStorageException("USB_EJECTING", "USB drive is currently being safely ejected.")
+            }
+            return block()
+        } finally {
+            counter.decrementAndGet()
+        }
     }
 
     private fun usbHardwareKey(device: UsbDevice): String {
@@ -529,78 +626,92 @@ class UsbStorageCoordinator(
 
     fun listUsbDirectory(volumeId: String, path: String, includeHidden: Boolean): List<Map<String, Any?>> {
         val vol = requireVolume(volumeId)
-        val fs = vol.fileSystem
-        if (fs is NtfsLibaumsFileSystem) {
-            val clean = normalizeVirtualPath(path)
-            return fs.listDirectory(clean, includeHidden).map { entry ->
-                ntfsEntryToMap(buildChildPath(clean, entry.name), entry)
+        return withDeviceIo(vol.deviceId) {
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                val clean = normalizeVirtualPath(path)
+                fs.listDirectory(clean, includeHidden).map { entry ->
+                    ntfsEntryToMap(buildChildPath(clean, entry.name), entry)
+                }
+            } else {
+                val dir = resolveUsbFile(fs.rootDirectory, path)
+                    ?: throw NativeStorageException("NOT_FOUND", "Directory not found: $path")
+                if (!dir.isDirectory) {
+                    throw NativeStorageException("INVALID_PATH", "Not a directory: $path")
+                }
+                val clean = normalizeVirtualPath(path)
+                dir.listFiles()
+                    .filter { includeHidden || !it.name.startsWith(".") }
+                    .map { child -> fat32FileToMap(buildChildPath(clean, child.name), child) }
             }
         }
-        val dir = resolveUsbFile(fs.rootDirectory, path)
-            ?: throw NativeStorageException("NOT_FOUND", "Directory not found: $path")
-        if (!dir.isDirectory) {
-            throw NativeStorageException("INVALID_PATH", "Not a directory: $path")
-        }
-        val clean = normalizeVirtualPath(path)
-        return dir.listFiles()
-            .filter { includeHidden || !it.name.startsWith(".") }
-            .map { child -> fat32FileToMap(buildChildPath(clean, child.name), child) }
     }
 
     fun statUsbEntry(volumeId: String, path: String): Map<String, Any?>? {
         val vol = requireVolume(volumeId)
-        val fs = vol.fileSystem
-        val clean = normalizeVirtualPath(path)
-        if (fs is NtfsLibaumsFileSystem) {
-            val entry = fs.stat(clean) ?: return null
-            return ntfsEntryToMap(clean, entry)
+        return withDeviceIo(vol.deviceId) {
+            val fs = vol.fileSystem
+            val clean = normalizeVirtualPath(path)
+            if (fs is NtfsLibaumsFileSystem) {
+                val entry = fs.stat(clean) ?: return@withDeviceIo null
+                ntfsEntryToMap(clean, entry)
+            } else {
+                val file = resolveUsbFile(fs.rootDirectory, clean) ?: return@withDeviceIo null
+                fat32FileToMap(clean, file)
+            }
         }
-        val file = resolveUsbFile(fs.rootDirectory, clean) ?: return null
-        return fat32FileToMap(clean, file)
     }
 
     fun createUsbDirectory(volumeId: String, parentPath: String, name: String): Map<String, Any?> {
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
-        val cleanParent = normalizeVirtualPath(parentPath)
-        val childPath = buildChildPath(cleanParent, name)
-        val fs = vol.fileSystem
-        if (fs is NtfsLibaumsFileSystem) {
-            val rc = fs.createDirectory(cleanParent, name)
-            mapNativeErrno(rc)
-            val created = fs.stat(childPath)
-                ?: throw NativeStorageException("IO_ERROR", "Created folder could not be verified.")
-            return ntfsEntryToMap(childPath, created)
+        return withDeviceIo(vol.deviceId) {
+            val cleanParent = normalizeVirtualPath(parentPath)
+            val childPath = buildChildPath(cleanParent, name)
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                val rc = fs.createDirectory(cleanParent, name)
+                mapNativeErrno(rc)
+                NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+                val created = fs.stat(childPath)
+                    ?: throw NativeStorageException("IO_ERROR", "Created folder could not be verified.")
+                ntfsEntryToMap(childPath, created)
+            } else {
+                val parent = resolveUsbFile(fs.rootDirectory, cleanParent)
+                    ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
+                if (parent.search(name) != null) {
+                    throw NativeStorageException("ALREADY_EXISTS", "Folder \"$name\" already exists.")
+                }
+                val created = parent.createDirectory(name)
+                fat32FileToMap(childPath, created)
+            }
         }
-        val parent = resolveUsbFile(fs.rootDirectory, cleanParent)
-            ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
-        if (parent.search(name) != null) {
-            throw NativeStorageException("ALREADY_EXISTS", "Folder \"$name\" already exists.")
-        }
-        val created = parent.createDirectory(name)
-        return fat32FileToMap(childPath, created)
     }
 
     fun createUsbFile(volumeId: String, parentPath: String, name: String): Map<String, Any?> {
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
-        val cleanParent = normalizeVirtualPath(parentPath)
-        val childPath = buildChildPath(cleanParent, name)
-        val fs = vol.fileSystem
-        if (fs is NtfsLibaumsFileSystem) {
-            val rc = fs.createFile(cleanParent, name)
-            mapNativeErrno(rc)
-            val created = fs.stat(childPath)
-                ?: throw NativeStorageException("IO_ERROR", "Created file could not be verified.")
-            return ntfsEntryToMap(childPath, created)
+        return withDeviceIo(vol.deviceId) {
+            val cleanParent = normalizeVirtualPath(parentPath)
+            val childPath = buildChildPath(cleanParent, name)
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                val rc = fs.createFile(cleanParent, name)
+                mapNativeErrno(rc)
+                NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+                val created = fs.stat(childPath)
+                    ?: throw NativeStorageException("IO_ERROR", "Created file could not be verified.")
+                ntfsEntryToMap(childPath, created)
+            } else {
+                val parent = resolveUsbFile(fs.rootDirectory, cleanParent)
+                    ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
+                if (parent.search(name) != null) {
+                    throw NativeStorageException("ALREADY_EXISTS", "File \"$name\" already exists.")
+                }
+                val created = parent.createFile(name)
+                fat32FileToMap(childPath, created)
+            }
         }
-        val parent = resolveUsbFile(fs.rootDirectory, cleanParent)
-            ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
-        if (parent.search(name) != null) {
-            throw NativeStorageException("ALREADY_EXISTS", "File \"$name\" already exists.")
-        }
-        val created = parent.createFile(name)
-        return fat32FileToMap(childPath, created)
     }
 
     fun renameUsbEntry(volumeId: String, path: String, newName: String): Map<String, Any?> {
@@ -617,71 +728,83 @@ class UsbStorageCoordinator(
     ): Map<String, Any?> {
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
-        val cleanSrc = normalizeVirtualPath(sourcePath)
-        val cleanDstParent = normalizeVirtualPath(targetParentPath)
-        val dstFull = buildChildPath(cleanDstParent, newName)
-        val fs = vol.fileSystem
+        return withDeviceIo(vol.deviceId) {
+            val cleanSrc = normalizeVirtualPath(sourcePath)
+            val cleanDstParent = normalizeVirtualPath(targetParentPath)
+            val dstFull = buildChildPath(cleanDstParent, newName)
+            val fs = vol.fileSystem
 
-        if (fs is NtfsLibaumsFileSystem) {
-            val rc = fs.renameOrMove(cleanSrc, cleanDstParent, newName)
-            mapNativeErrno(rc)
-            val moved = fs.stat(dstFull)
-                ?: throw NativeStorageException("IO_ERROR", "Moved item could not be verified.")
-            return ntfsEntryToMap(dstFull, moved)
+            if (fs is NtfsLibaumsFileSystem) {
+                val rc = fs.renameOrMove(cleanSrc, cleanDstParent, newName)
+                mapNativeErrno(rc)
+                NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+                val moved = fs.stat(dstFull)
+                    ?: throw NativeStorageException("IO_ERROR", "Moved item could not be verified.")
+                ntfsEntryToMap(dstFull, moved)
+            } else {
+                val srcFile = resolveUsbFile(fs.rootDirectory, cleanSrc)
+                    ?: throw NativeStorageException("NOT_FOUND", "Source not found: $sourcePath")
+                val dstParentFile = resolveUsbFile(fs.rootDirectory, cleanDstParent)
+                    ?: throw NativeStorageException("NOT_FOUND", "Target folder not found: $targetParentPath")
+                if (dstParentFile.search(newName) != null) {
+                    throw NativeStorageException("ALREADY_EXISTS", "Destination already exists: $dstFull")
+                }
+                if (parentPathOf(cleanSrc) != cleanDstParent) {
+                    srcFile.moveTo(dstParentFile)
+                }
+                if (srcFile.name != newName) {
+                    srcFile.name = newName
+                }
+                fat32FileToMap(dstFull, srcFile)
+            }
         }
-
-        val srcFile = resolveUsbFile(fs.rootDirectory, cleanSrc)
-            ?: throw NativeStorageException("NOT_FOUND", "Source not found: $sourcePath")
-        val dstParentFile = resolveUsbFile(fs.rootDirectory, cleanDstParent)
-            ?: throw NativeStorageException("NOT_FOUND", "Target folder not found: $targetParentPath")
-        if (dstParentFile.search(newName) != null) {
-            throw NativeStorageException("ALREADY_EXISTS", "Destination already exists: $dstFull")
-        }
-        if (parentPathOf(cleanSrc) != cleanDstParent) {
-            srcFile.moveTo(dstParentFile)
-        }
-        if (srcFile.name != newName) {
-            srcFile.name = newName
-        }
-        return fat32FileToMap(dstFull, srcFile)
     }
 
     fun deleteUsbEntry(volumeId: String, path: String, recursive: Boolean) {
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
-        val clean = normalizeVirtualPath(path)
-        if (clean == "/") {
-            throw NativeStorageException("INVALID_PATH", "Cannot delete root directory.")
+        withDeviceIo(vol.deviceId) {
+            val clean = normalizeVirtualPath(path)
+            if (clean == "/") {
+                throw NativeStorageException("INVALID_PATH", "Cannot delete root directory.")
+            }
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                val rc = fs.delete(clean)
+                mapNativeErrno(rc)
+                NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+            } else {
+                val target = resolveUsbFile(fs.rootDirectory, clean)
+                    ?: throw NativeStorageException("NOT_FOUND", "Item not found: $path")
+                deleteFat32Recursive(target, recursive)
+            }
         }
-        val fs = vol.fileSystem
-        if (fs is NtfsLibaumsFileSystem) {
-            val rc = fs.delete(clean)
-            mapNativeErrno(rc)
-            return
-        }
-        val target = resolveUsbFile(fs.rootDirectory, clean)
-            ?: throw NativeStorageException("NOT_FOUND", "Item not found: $path")
-        deleteFat32Recursive(target, recursive)
     }
 
     fun readUsbFileChunk(volumeId: String, path: String, offset: Long, length: Int): ByteArray {
         val vol = requireVolume(volumeId)
-        val clean = normalizeVirtualPath(path)
-        val fs = vol.fileSystem
-        if (fs is NtfsLibaumsFileSystem) {
-            return fs.readFile(clean, offset, length)
+        return withDeviceIo(vol.deviceId) {
+            val clean = normalizeVirtualPath(path)
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                fs.readFile(clean, offset, length)
+            } else {
+                val file = resolveUsbFile(fs.rootDirectory, clean)
+                    ?: throw NativeStorageException("NOT_FOUND", "File not found: $path")
+                if (file.isDirectory) {
+                    throw NativeStorageException("INVALID_PATH", "Cannot read directory as bytes.")
+                }
+                val remaining = maxOf(0L, file.length - offset)
+                val toRead = minOf(length.toLong(), remaining).toInt()
+                if (toRead <= 0) {
+                    ByteArray(0)
+                } else {
+                    val buf = ByteBuffer.allocate(toRead)
+                    file.read(offset, buf)
+                    buf.array()
+                }
+            }
         }
-        val file = resolveUsbFile(fs.rootDirectory, clean)
-            ?: throw NativeStorageException("NOT_FOUND", "File not found: $path")
-        if (file.isDirectory) {
-            throw NativeStorageException("INVALID_PATH", "Cannot read directory as bytes.")
-        }
-        val remaining = maxOf(0L, file.length - offset)
-        val toRead = minOf(length.toLong(), remaining).toInt()
-        if (toRead <= 0) return ByteArray(0)
-        val buf = ByteBuffer.allocate(toRead)
-        file.read(offset, buf)
-        return buf.array()
     }
 
     fun openUsbWriteSession(
@@ -692,52 +815,54 @@ class UsbStorageCoordinator(
     ): String {
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
-        val cleanParent = normalizeVirtualPath(parentPath)
-        val targetPath = buildChildPath(cleanParent, fileName)
-        val fs = vol.fileSystem
-        val sessionId = UUID.randomUUID().toString()
+        return withDeviceIo(vol.deviceId) {
+            val cleanParent = normalizeVirtualPath(parentPath)
+            val targetPath = buildChildPath(cleanParent, fileName)
+            val fs = vol.fileSystem
+            val sessionId = UUID.randomUUID().toString()
 
-        if (fs is NtfsLibaumsFileSystem) {
-            val existing = fs.stat(targetPath)
-            if (existing != null) {
-                if (!overwrite) {
-                    throw NativeStorageException("ALREADY_EXISTS", "File \"$fileName\" already exists.")
+            if (fs is NtfsLibaumsFileSystem) {
+                val existing = fs.stat(targetPath)
+                if (existing != null) {
+                    if (!overwrite) {
+                        throw NativeStorageException("ALREADY_EXISTS", "File \"$fileName\" already exists.")
+                    }
+                    if (existing.isDirectory) {
+                        throw NativeStorageException("ALREADY_EXISTS", "Cannot overwrite a folder with a file.")
+                    }
+                    mapNativeErrno(fs.truncateFile(targetPath, 0L))
+                } else {
+                    mapNativeErrno(fs.createFile(cleanParent, fileName))
                 }
-                if (existing.isDirectory) {
-                    throw NativeStorageException("ALREADY_EXISTS", "Cannot overwrite a folder with a file.")
-                }
-                mapNativeErrno(fs.truncateFile(targetPath, 0L))
+                writeSessions[sessionId] = WriteSession(
+                    volumeId = volumeId,
+                    targetPath = targetPath,
+                    isNtfs = true,
+                    usbFile = null,
+                    cursor = 0L
+                )
+                sessionId
             } else {
-                mapNativeErrno(fs.createFile(cleanParent, fileName))
+                val parentDir = resolveUsbFile(fs.rootDirectory, cleanParent)
+                    ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
+                val existingFat = parentDir.search(fileName)
+                if (existingFat != null) {
+                    if (!overwrite) {
+                        throw NativeStorageException("ALREADY_EXISTS", "File \"$fileName\" already exists.")
+                    }
+                    existingFat.delete()
+                }
+                val created = parentDir.createFile(fileName)
+                writeSessions[sessionId] = WriteSession(
+                    volumeId = volumeId,
+                    targetPath = targetPath,
+                    isNtfs = false,
+                    usbFile = created,
+                    cursor = 0L
+                )
+                sessionId
             }
-            writeSessions[sessionId] = WriteSession(
-                volumeId = volumeId,
-                targetPath = targetPath,
-                isNtfs = true,
-                usbFile = null,
-                cursor = 0L
-            )
-            return sessionId
         }
-
-        val parentDir = resolveUsbFile(fs.rootDirectory, cleanParent)
-            ?: throw NativeStorageException("NOT_FOUND", "Parent folder not found: $parentPath")
-        val existingFat = parentDir.search(fileName)
-        if (existingFat != null) {
-            if (!overwrite) {
-                throw NativeStorageException("ALREADY_EXISTS", "File \"$fileName\" already exists.")
-            }
-            existingFat.delete()
-        }
-        val created = parentDir.createFile(fileName)
-        writeSessions[sessionId] = WriteSession(
-            volumeId = volumeId,
-            targetPath = targetPath,
-            isNtfs = false,
-            usbFile = created,
-            cursor = 0L
-        )
-        return sessionId
     }
 
     fun writeUsbChunk(sessionId: String, bytes: ByteArray) {
@@ -746,37 +871,65 @@ class UsbStorageCoordinator(
         val vol = requireVolume(session.volumeId)
         if (bytes.isEmpty()) return
 
-        if (session.isNtfs) {
-            val fs = vol.fileSystem as NtfsLibaumsFileSystem
-            val written = fs.writeFile(session.targetPath, session.cursor, bytes)
-            if (written < 0) {
-                mapNativeErrno(written.toInt())
+        withDeviceIo(vol.deviceId) {
+            if (session.isNtfs) {
+                val fs = vol.fileSystem as NtfsLibaumsFileSystem
+                val written = fs.writeFile(session.targetPath, session.cursor, bytes)
+                if (written < 0) {
+                    mapNativeErrno(written.toInt())
+                }
+                session.cursor += written
+            } else {
+                val usbFile = session.usbFile
+                    ?: throw NativeStorageException("IO_ERROR", "Missing FAT32 file handle.")
+                if (session.cursor + bytes.size > FAT32_MAX_FILE_BYTES) {
+                    throw NativeStorageException(
+                        "FILE_TOO_LARGE",
+                        "Exceeds FAT32 4 GiB maximum file size."
+                    )
+                }
+                usbFile.write(session.cursor, ByteBuffer.wrap(bytes))
+                session.cursor += bytes.size.toLong()
             }
-            session.cursor += written
-        } else {
-            val usbFile = session.usbFile
-                ?: throw NativeStorageException("IO_ERROR", "Missing FAT32 file handle.")
-            if (session.cursor + bytes.size > FAT32_MAX_FILE_BYTES) {
-                throw NativeStorageException(
-                    "FILE_TOO_LARGE",
-                    "Exceeds FAT32 4 GiB maximum file size."
-                )
-            }
-            usbFile.write(session.cursor, ByteBuffer.wrap(bytes))
-            session.cursor += bytes.size.toLong()
         }
     }
 
-    fun commitUsbWriteSession(sessionId: String): Map<String, Any?> {
+    fun commitUsbWriteSession(sessionId: String, modifiedMs: Long? = null): Map<String, Any?> {
         val session = writeSessions.remove(sessionId)
             ?: throw NativeStorageException("IO_ERROR", "Write session not found.")
         val vol = requireVolume(session.volumeId)
-        if (!session.isNtfs) {
-            session.usbFile?.flush()
-            session.usbFile?.close()
+        return withDeviceIo(vol.deviceId) {
+            val fs = vol.fileSystem
+            if (!session.isNtfs) {
+                session.usbFile?.flush()
+                session.usbFile?.close()
+            } else if (fs is NtfsLibaumsFileSystem) {
+                if (modifiedMs != null && modifiedMs > 0L) {
+                    fs.setModifiedTime(session.targetPath, modifiedMs)
+                }
+                val syncRc = fs.syncVolume()
+                if (syncRc != 0) {
+                    mapNativeErrno(syncRc)
+                }
+            }
+            NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+            statUsbEntry(session.volumeId, session.targetPath)
+                ?: throw NativeStorageException("IO_ERROR", "Committed file could not be verified.")
         }
-        return statUsbEntry(session.volumeId, session.targetPath)
-            ?: throw NativeStorageException("IO_ERROR", "Committed file could not be verified.")
+    }
+
+    fun setUsbModifiedTime(volumeId: String, path: String, modifiedMs: Long) {
+        if (modifiedMs <= 0L) return
+        val vol = requireVolume(volumeId)
+        ensureWritable(vol)
+        withDeviceIo(vol.deviceId) {
+            val fs = vol.fileSystem
+            if (fs is NtfsLibaumsFileSystem) {
+                val clean = normalizeVirtualPath(path)
+                mapNativeErrno(fs.setModifiedTime(clean, modifiedMs))
+                NovaUsbCommunicationCreator.flushScsiCacheForDevice(vol.deviceId)
+            }
+        }
     }
 
     fun abortUsbWriteSession(sessionId: String) {
@@ -849,10 +1002,21 @@ class UsbStorageCoordinator(
         return when (fs) {
             is NtfsLibaumsFileSystem -> {
                 val statusStr = if (fs.isReadOnly) "readOnly" else "mounted"
-                val statusMsg = when (fs.statusCode) {
-                    1 -> "NTFS volume was not cleanly ejected on Windows; mounted read-only to protect data."
-                    2 -> "Windows Fast Startup / hibernation (hiberfil.sys) detected; mounted read-only."
-                    else -> null
+                val healthStr = when (fs.healthCode) {
+                    0 -> "healthy"
+                    1 -> "dirtyVolume"
+                    2 -> "dirtyLogFile"
+                    3 -> "windowsFastStartupOrCache"
+                    4 -> "corrupt"
+                    else -> "unsupported"
+                }
+                val statusMsg = when (fs.healthCode) {
+                    0 -> null
+                    1 -> "NTFS volume dirty bit (\$Volume) is set; mounted read-only to protect data. Connect to Windows and run chkdsk X: /f."
+                    2 -> "NTFS journal (\$LogFile) was not cleanly closed on Windows; mounted read-only to protect data. Connect to Windows and run chkdsk X: /f."
+                    3 -> "Windows Fast Startup, hibernation (hiberfil.sys), or cached metadata detected; mounted read-only to protect data."
+                    4 -> "NTFS structural error detected; mounted read-only. Connect to Windows and run chkdsk X: /f."
+                    else -> fs.diagnostic.ifBlank { "NTFS volume mounted read-only." }
                 }
                 mapOf(
                     "id" to vol.volumeId,
@@ -866,7 +1030,9 @@ class UsbStorageCoordinator(
                     "isUsb" to true,
                     "isSdCard" to false,
                     "status" to statusStr,
+                    "healthState" to healthStr,
                     "statusMessage" to statusMsg,
+                    "diagnosticDetail" to fs.diagnostic,
                     "usbDeviceId" to vol.deviceId,
                     "partitionIndex" to vol.partitionIndex,
                     "capabilities" to mapOf(

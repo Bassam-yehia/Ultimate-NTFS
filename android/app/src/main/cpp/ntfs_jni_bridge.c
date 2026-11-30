@@ -120,13 +120,15 @@ Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeMount(
     NovaNtfsVolume *vol = nova_ntfs_mount(&ops, force_rw ? 1 : 0, &info);
 
     jclass result_cls = (*env)->FindClass(env, "com/novafiles/nova_files/usb/NtfsMountResult");
-    jmethodID ctor = (*env)->GetMethodID(env, result_cls, "<init>", "(JIZJJLjava/lang/String;)V");
+    jmethodID ctor = (*env)->GetMethodID(
+            env, result_cls, "<init>", "(JIZJJLjava/lang/String;ILjava/lang/String;)V");
 
     if (!vol) {
         (*env)->DeleteGlobalRef(env, ctx->callback_global);
         free(ctx);
         return (*env)->NewObject(env, result_cls, ctor, (jlong)0, (jint)info.status,
-                JNI_FALSE, (jlong)0, (jlong)0, make_jstring(env, ""));
+                JNI_FALSE, (jlong)0, (jlong)0, make_jstring(env, ""),
+                (jint)info.health_code, make_jstring(env, info.diagnostic));
     }
 
     NativeHandleWrapper *wrapper = (NativeHandleWrapper *)calloc(1, sizeof(NativeHandleWrapper));
@@ -136,16 +138,17 @@ Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeMount(
     return (*env)->NewObject(env, result_cls, ctor, (jlong)(intptr_t)wrapper,
             (jint)info.status, info.is_read_only ? JNI_TRUE : JNI_FALSE,
             (jlong)info.total_bytes, (jlong)info.free_bytes,
-            make_jstring(env, info.volume_label));
+            make_jstring(env, info.volume_label),
+            (jint)info.health_code, make_jstring(env, info.diagnostic));
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jint JNICALL
 Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeUnmount(
         JNIEnv *env, jclass clazz, jlong handle_ptr) {
     (void)clazz;
     NativeHandleWrapper *wrapper = (NativeHandleWrapper *)(intptr_t)handle_ptr;
-    if (!wrapper) return;
-    nova_ntfs_unmount(wrapper->vol);
+    if (!wrapper) return 0;
+    int rc = nova_ntfs_unmount(wrapper->vol);
     if (wrapper->jni_ctx) {
         if (wrapper->jni_ctx->callback_global) {
             (*env)->DeleteGlobalRef(env, wrapper->jni_ctx->callback_global);
@@ -153,6 +156,17 @@ Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeUnmount(
         free(wrapper->jni_ctx);
     }
     free(wrapper);
+    return (jint)rc;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeSync(
+        JNIEnv *env, jclass clazz, jlong handle_ptr) {
+    (void)env;
+    (void)clazz;
+    NativeHandleWrapper *wrapper = (NativeHandleWrapper *)(intptr_t)handle_ptr;
+    if (!wrapper || !wrapper->vol) return -22;
+    return (jint)nova_ntfs_sync(wrapper->vol);
 }
 
 JNIEXPORT jlongArray JNICALL
@@ -300,6 +314,18 @@ Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeTruncate(
     if (!wrapper || !wrapper->vol) return -1;
     const char *path = (*env)->GetStringUTFChars(env, path_j, NULL);
     int rc = nova_ntfs_truncate_file(wrapper->vol, path, (int64_t)new_size);
+    (*env)->ReleaseStringUTFChars(env, path_j, path);
+    return (jint)rc;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novafiles_nova_1files_usb_NtfsNativeBridge_nativeSetMtime(
+        JNIEnv *env, jclass clazz, jlong handle_ptr, jstring path_j, jlong modified_ms) {
+    (void)clazz;
+    NativeHandleWrapper *wrapper = (NativeHandleWrapper *)(intptr_t)handle_ptr;
+    if (!wrapper || !wrapper->vol) return -1;
+    const char *path = (*env)->GetStringUTFChars(env, path_j, NULL);
+    int rc = nova_ntfs_set_mtime(wrapper->vol, path, (int64_t)modified_ms);
     (*env)->ReleaseStringUTFChars(env, path_j, path);
     return (jint)rc;
 }

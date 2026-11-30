@@ -284,6 +284,7 @@ class SafStorageProvider implements StorageProvider {
     Stream<List<int>> data, {
     int? expectedLength,
     bool overwrite = false,
+    DateTime? modifiedAt,
     CancellationToken? cancelToken,
     void Function(int bytesWritten)? onProgress,
   }) async {

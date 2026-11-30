@@ -469,12 +469,16 @@ class NativeStorageBridge {
 
   Future<FileEntry> commitUsbWriteSession(
     String volumeId,
-    String sessionId,
-  ) async {
+    String sessionId, {
+    int? modifiedMs,
+  }) async {
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'commitUsbWriteSession',
-        <String, dynamic>{'sessionId': sessionId},
+        <String, dynamic>{
+          'sessionId': sessionId,
+          if (modifiedMs != null && modifiedMs > 0) 'modifiedMs': modifiedMs,
+        },
       );
       if (raw == null) {
         throw const StorageException(
@@ -601,6 +605,19 @@ class NativeStorageBridge {
       (s) => s.name == statusName,
       orElse: () => VolumeConnectionStatus.mounted,
     );
+    final healthName = json['healthState'] as String?;
+    final healthState = healthName != null
+        ? NtfsHealthState.values.firstWhere(
+            (h) => h.name == healthName,
+            orElse: () => status == VolumeConnectionStatus.readOnly
+                ? NtfsHealthState.dirtyVolume
+                : NtfsHealthState.healthy,
+          )
+        : (status == VolumeConnectionStatus.readOnly
+            ? NtfsHealthState.dirtyVolume
+            : (status == VolumeConnectionStatus.unsupported
+                ? NtfsHealthState.unsupported
+                : NtfsHealthState.healthy));
     final capMap = json['capabilities'] is Map
         ? Map<String, dynamic>.from(json['capabilities'] as Map)
         : const <String, dynamic>{};
@@ -617,7 +634,9 @@ class NativeStorageBridge {
       isUsb: json['isUsb'] as bool? ?? false,
       isSdCard: json['isSdCard'] as bool? ?? false,
       status: status,
+      healthState: healthState,
       statusMessage: json['statusMessage'] as String?,
+      diagnosticDetail: json['diagnosticDetail'] as String?,
       capabilities: StorageCapabilities.fromJson(capMap),
       usbDeviceId: (json['usbDeviceId'] as num?)?.toInt(),
       partitionIndex: (json['partitionIndex'] as num?)?.toInt(),
@@ -633,6 +652,10 @@ class NativeStorageBridge {
       'FILE_TOO_LARGE' => StorageErrorCode.fileTooLargeForFilesystem,
       'READ_ONLY' => StorageErrorCode.readOnlyFilesystem,
       'DIRTY_NTFS' => StorageErrorCode.dirtyNtfsVolume,
+      'CORRUPT_NTFS' => StorageErrorCode.corruptFilesystem,
+      'TRANSFER_IN_PROGRESS' => StorageErrorCode.transferInProgress,
+      'USB_EJECTING' => StorageErrorCode.transferInProgress,
+      'EJECT_FAILED' => StorageErrorCode.ejectFailed,
       'USB_DISCONNECTED' => StorageErrorCode.usbDisconnected,
       'UNSUPPORTED_FS' => StorageErrorCode.unsupportedFilesystem,
       'UNSUPPORTED_TRANSPORT' => StorageErrorCode.unsupportedTransport,

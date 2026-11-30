@@ -138,6 +138,7 @@ class NativeUsbStorageProvider implements StorageProvider {
     Stream<List<int>> data, {
     int? expectedLength,
     bool overwrite = false,
+    DateTime? modifiedAt,
     CancellationToken? cancelToken,
     void Function(int bytesWritten)? onProgress,
   }) async {
@@ -167,7 +168,11 @@ class NativeUsbStorageProvider implements StorageProvider {
         );
       }
 
-      final entry = await _bridge.commitUsbWriteSession(volume.id, sessionId);
+      final entry = await _bridge.commitUsbWriteSession(
+        volume.id,
+        sessionId,
+        modifiedMs: modifiedAt?.millisecondsSinceEpoch,
+      );
       committed = true;
       return entry;
     } finally {

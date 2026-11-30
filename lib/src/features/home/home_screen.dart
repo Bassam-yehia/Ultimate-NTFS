@@ -4,12 +4,14 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../core/errors/storage_exception.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/ntfs_health_sheet.dart';
 import '../../storage/data/native_storage_bridge.dart';
 import '../../storage/domain/file_entry.dart';
 import '../../storage/domain/storage_volume.dart';
 import '../../storage/services/favorites_recent_service.dart';
 import '../browser/folder_browser_screen.dart';
 import '../settings/settings_screen.dart';
+import '../transfer/transfer_controller.dart';
 import 'category_files_screen.dart';
 import 'storage_overview_controller.dart';
 
@@ -109,8 +111,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _StorageListCard(
                     volumes: overview.volumes,
                     isLoading: overview.isLoading,
+                    isEjectingDevice: overview.isEjectingDevice,
                     onOpenVolume: (vol) => _openVolume(context, overview, vol),
-                    onEjectVolume: (vol) => overview.ejectVolume(vol),
+                    onInspectVolumeHealth: (vol) => showNtfsHealthAndRecoverySheet(
+                      context: context,
+                      volume: vol,
+                      onEject: vol.isUsb && vol.usbDeviceId != null
+                          ? () => confirmAndSafelyEjectUsb(
+                                context: context,
+                                volume: vol,
+                                overview: overview,
+                                transfer: context.read<TransferController>(),
+                              )
+                          : null,
+                    ),
+                    onEjectVolume: (vol) => confirmAndSafelyEjectUsb(
+                      context: context,
+                      volume: vol,
+                      overview: overview,
+                      transfer: context.read<TransferController>(),
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   const _SectionHeader(title: 'Categories'),
@@ -224,33 +244,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final first = mounted.first;
       if (first.status == VolumeConnectionStatus.readOnly &&
           first.providerKind == StorageProviderKind.usbNtfs) {
-        final force = await showDialog<bool>(
+        await showNtfsHealthAndRecoverySheet(
           context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('NTFS Drive Mounted Read-Only'),
-            content: Text(
-              first.statusMessage ??
-                  'This NTFS drive was not safely ejected from Windows or uses Fast Startup (hiberfil.sys). '
-                      'It is mounted read-only to prevent corruption. You can copy files off safely, or force read-write at your own risk.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Keep Read-Only'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Force Read/Write'),
-              ),
-            ],
+          volume: first,
+          onEject: () => confirmAndSafelyEjectUsb(
+            context: context,
+            volume: first,
+            overview: overview,
+            transfer: context.read<TransferController>(),
           ),
         );
-        if (force == true && context.mounted) {
-          await overview.mountUsbDevice(
-            device.deviceId,
-            forceReadWriteNtfs: true,
-          );
-        }
       }
     } on StorageException catch (e) {
       if (context.mounted) {
@@ -382,7 +385,7 @@ class _UsbConnectCard extends StatelessWidget {
                         device.hasUaspOnlyInterface
                             ? 'UASP-only transport detected (BOT required)'
                             : (isMounting
-                                ? 'Scanning NTFS / FAT32 partitions...'
+                                ? 'NTFS — Checking partitions & filesystem health...'
                                 : 'Unmounted USB OTG drive (e.g., NTFS) — tap to access'),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSecondaryContainer,
@@ -424,13 +427,17 @@ class _UsbConnectCard extends StatelessWidget {
 class _StorageListCard extends StatelessWidget {
   final List<StorageVolumeInfo> volumes;
   final bool isLoading;
+  final bool Function(int? deviceId)? isEjectingDevice;
   final ValueChanged<StorageVolumeInfo> onOpenVolume;
+  final ValueChanged<StorageVolumeInfo>? onInspectVolumeHealth;
   final ValueChanged<StorageVolumeInfo> onEjectVolume;
 
   const _StorageListCard({
     required this.volumes,
     required this.isLoading,
+    this.isEjectingDevice,
     required this.onOpenVolume,
+    this.onInspectVolumeHealth,
     required this.onEjectVolume,
   });
 
@@ -463,7 +470,11 @@ class _StorageListCard extends StatelessWidget {
           for (int i = 0; i < volumes.length; i++) ...[
             _StorageVolumeRow(
               volume: volumes[i],
+              isEjecting: isEjectingDevice?.call(volumes[i].usbDeviceId) ?? false,
               onTap: () => onOpenVolume(volumes[i]),
+              onInspectHealth: volumes[i].isNtfs && onInspectVolumeHealth != null
+                  ? () => onInspectVolumeHealth!(volumes[i])
+                  : null,
               onEject: volumes[i].isUsb && volumes[i].usbDeviceId != null
                   ? () => onEjectVolume(volumes[i])
                   : null,
@@ -478,12 +489,16 @@ class _StorageListCard extends StatelessWidget {
 
 class _StorageVolumeRow extends StatelessWidget {
   final StorageVolumeInfo volume;
+  final bool isEjecting;
   final VoidCallback onTap;
+  final VoidCallback? onInspectHealth;
   final VoidCallback? onEject;
 
   const _StorageVolumeRow({
     required this.volume,
+    this.isEjecting = false,
     required this.onTap,
+    this.onInspectHealth,
     this.onEject,
   });
 
@@ -496,13 +511,15 @@ class _StorageVolumeRow extends StatelessWidget {
             ? Icons.sd_card_rounded
             : Icons.smartphone_rounded);
 
-    final statusLabel = switch (volume.status) {
-      VolumeConnectionStatus.mounted => 'Connected',
-      VolumeConnectionStatus.requiresPermission => 'Tap to grant access',
-      VolumeConnectionStatus.readOnly => 'Read-Only',
-      VolumeConnectionStatus.unsupported => 'Unsupported',
-      VolumeConnectionStatus.disconnected => 'Disconnected',
-    };
+    final statusLabel = volume.isNtfs
+        ? volume.ntfsStatusLabel
+        : switch (volume.status) {
+            VolumeConnectionStatus.mounted => 'Connected',
+            VolumeConnectionStatus.requiresPermission => 'Tap to grant access',
+            VolumeConnectionStatus.readOnly => 'Read-Only',
+            VolumeConnectionStatus.unsupported => 'Unsupported',
+            VolumeConnectionStatus.disconnected => 'Disconnected',
+          };
 
     return InkWell(
       borderRadius: BorderRadius.circular(20),
@@ -563,7 +580,9 @@ class _StorageVolumeRow extends StatelessWidget {
                       '${Formatters.formatBytes(volume.totalBytes)} · '
                       '${Formatters.formatBytes(volume.freeBytes)} free · $statusLabel',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: volume.isReadOnly && volume.isNtfs
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -581,14 +600,37 @@ class _StorageVolumeRow extends StatelessWidget {
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
+                  if (volume.isNtfs && volume.isReadOnly && onInspectHealth != null) ...[
+                    const SizedBox(height: 6),
+                    InkWell(
+                      onTap: onInspectHealth,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          'View NTFS health & Windows recovery guide (chkdsk /f)',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
             if (onEject != null)
               IconButton(
-                tooltip: 'Safely eject',
-                icon: const Icon(Icons.eject_rounded),
-                onPressed: onEject,
+                tooltip: isEjecting ? 'Safely ejecting...' : 'Safely eject USB',
+                icon: isEjecting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.eject_rounded),
+                onPressed: isEjecting ? null : onEject,
               ),
           ],
         ),

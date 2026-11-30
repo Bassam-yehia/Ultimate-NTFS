@@ -18,6 +18,17 @@ enum VolumeConnectionStatus {
   disconnected,
 }
 
+/// Granular NTFS mount and filesystem health state reported by the native driver.
+enum NtfsHealthState {
+  healthy,
+  checking,
+  dirtyVolume,
+  dirtyLogFile,
+  windowsFastStartupOrCache,
+  corrupt,
+  unsupported,
+}
+
 @immutable
 class StorageCapabilities {
   final bool canRead;
@@ -89,7 +100,9 @@ class StorageVolumeInfo {
   final bool isUsb;
   final bool isSdCard;
   final VolumeConnectionStatus status;
+  final NtfsHealthState healthState;
   final String? statusMessage;
+  final String? diagnosticDetail;
   final StorageCapabilities capabilities;
 
   /// Optional USB metadata for native OTG volumes.
@@ -108,11 +121,33 @@ class StorageVolumeInfo {
     this.isUsb = false,
     this.isSdCard = false,
     this.status = VolumeConnectionStatus.mounted,
+    this.healthState = NtfsHealthState.healthy,
     this.statusMessage,
+    this.diagnosticDetail,
     this.capabilities = const StorageCapabilities(),
     this.usbDeviceId,
     this.partitionIndex,
   });
+
+  bool get isNtfs =>
+      providerKind == StorageProviderKind.usbNtfs ||
+      filesystemFormat.toUpperCase() == 'NTFS';
+
+  String get ntfsStatusLabel {
+    if (healthState == NtfsHealthState.checking) return 'NTFS — Checking';
+    if (healthState == NtfsHealthState.corrupt ||
+        healthState == NtfsHealthState.unsupported ||
+        status == VolumeConnectionStatus.unsupported) {
+      return 'NTFS — Unsupported State';
+    }
+    if (healthState == NtfsHealthState.dirtyVolume ||
+        healthState == NtfsHealthState.dirtyLogFile ||
+        healthState == NtfsHealthState.windowsFastStartupOrCache) {
+      return 'NTFS — Recoverable Error';
+    }
+    if (isReadOnly) return 'NTFS — Read Only';
+    return 'NTFS — Read & Write';
+  }
 
   int? get usedBytes {
     if (totalBytes == null || freeBytes == null) return null;
@@ -141,7 +176,9 @@ class StorageVolumeInfo {
     int? totalBytes,
     int? freeBytes,
     VolumeConnectionStatus? status,
+    NtfsHealthState? healthState,
     String? statusMessage,
+    String? diagnosticDetail,
     StorageCapabilities? capabilities,
   }) {
     return StorageVolumeInfo(
@@ -156,7 +193,9 @@ class StorageVolumeInfo {
       isUsb: isUsb,
       isSdCard: isSdCard,
       status: status ?? this.status,
+      healthState: healthState ?? this.healthState,
       statusMessage: statusMessage ?? this.statusMessage,
+      diagnosticDetail: diagnosticDetail ?? this.diagnosticDetail,
       capabilities: capabilities ?? this.capabilities,
       usbDeviceId: usbDeviceId,
       partitionIndex: partitionIndex,

@@ -12,7 +12,9 @@ data class NtfsMountResult(
     val isReadOnly: Boolean,
     val totalBytes: Long,
     val freeBytes: Long,
-    val volumeLabel: String
+    val volumeLabel: String,
+    val healthCode: Int,
+    val diagnostic: String
 )
 
 data class NtfsNativeEntry(
@@ -38,7 +40,10 @@ object NtfsNativeBridge {
     ): NtfsMountResult?
 
     @JvmStatic
-    external fun nativeUnmount(handle: Long)
+    external fun nativeUnmount(handle: Long): Int
+
+    @JvmStatic
+    external fun nativeSync(handle: Long): Int
 
     @JvmStatic
     external fun nativeGetStats(handle: Long): LongArray?
@@ -77,6 +82,9 @@ object NtfsNativeBridge {
 
     @JvmStatic
     external fun nativeTruncate(handle: Long, path: String, newSize: Long): Int
+
+    @JvmStatic
+    external fun nativeSetMtime(handle: Long, path: String, modifiedMs: Long): Int
 
     @JvmStatic
     external fun nativeRenameOrMove(

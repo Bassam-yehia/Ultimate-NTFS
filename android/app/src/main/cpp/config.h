@@ -27,19 +27,19 @@
 #define HAVE_LOCALE_H 1
 #define HAVE_TIME_H 1
 #define HAVE_UNISTD_H 1
-#define HAVE_UTIME_H 1
 #define HAVE_WCHAR_H 1
-#define HAVE_ENDIAN_H 1
-#define HAVE_BYTESWAP_H 1
-#define HAVE_FEATURES_H 1
 #define HAVE_SYS_PARAM_H 1
 #define HAVE_SYS_STAT_H 1
 #define HAVE_SYS_TYPES_H 1
 #define HAVE_MALLOC_H 1
-#define HAVE_LIBGEN_H 1
 
 #ifndef _WIN32
 #define MAJOR_IN_SYSMACROS 1
+#define HAVE_UTIME_H 1
+#define HAVE_ENDIAN_H 1
+#define HAVE_BYTESWAP_H 1
+#define HAVE_FEATURES_H 1
+#define HAVE_LIBGEN_H 1
 #define HAVE_SYS_IOCTL_H 1
 #define HAVE_SYS_VFS_H 1
 #define HAVE_SYS_STATVFS_H 1
@@ -47,6 +47,17 @@
 #define HAVE_LINUX_MAJOR_H 1
 #define HAVE_LINUX_FD_H 1
 #define HAVE_LINUX_HDREG_H 1
+#define HAVE_UTIME 1
+#define HAVE_UTIMENSAT 1
+#define HAVE_REALPATH 1
+#define HAVE_SYSCONF 1
+#define HAVE_RANDOM 1
+#define HAVE_DAEMON 1
+#define HAVE_STRSEP 1
+#define HAVE_STRUCT_STAT_ST_ATIM 1
+#else
+#define random rand
+#define srandom srand
 #endif
 
 #define HAVE_GETTIMEOFDAY 1
@@ -59,21 +70,13 @@
 #define HAVE_STRTOL 1
 #define HAVE_STRTOUL 1
 #define HAVE_STRNLEN 1
-#define HAVE_STRSEP 1
 #define HAVE_STRCASECMP 1
 #define HAVE_STRCHR 1
 #define HAVE_SNPRINTF 1
 #define HAVE_MBRTOWC 1
 #define HAVE_MBSINIT 1
-#define HAVE_UTIME 1
-#define HAVE_UTIMENSAT 1
 #define HAVE_SETLOCALE 1
-#define HAVE_REALPATH 1
-#define HAVE_SYSCONF 1
-#define HAVE_RANDOM 1
-#define HAVE_DAEMON 1
 
 #define HAVE_STRUCT_STAT_ST_RDEV 1
-#define HAVE_STRUCT_STAT_ST_ATIM 1
 
 #endif /* NOVAFILES_NTFS3G_CONFIG_H */

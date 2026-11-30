@@ -9,9 +9,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.max
 
-object NtfsMountOptions {
-    val forceReadWrite = ThreadLocal<Boolean>().apply { set(false) }
-}
+class NtfsMountException(
+    val statusCode: Int,
+    val healthCode: Int,
+    val diagnostic: String
+) : IOException(diagnostic.ifBlank { "Failed to mount NTFS partition (status=$statusCode)." })
 
 class NtfsFileSystemCreator : FileSystemCreator {
     override fun read(
@@ -53,20 +55,24 @@ class NtfsFileSystemCreator : FileSystemCreator {
             }
 
             override fun sync() {
-                // USB BOT writes are synchronous per SCSI WRITE(10).
+                // Hardware cache flushing runs explicitly on commit / sync / safe eject via SCSI SYNCHRONIZE CACHE(10).
             }
         }
 
-        val forceRw = NtfsMountOptions.forceReadWrite.get() == true
+        // Never pass forceful write-bypass flags; mount checks clean status before granting R/W.
         val mountResult = NtfsNativeBridge.nativeMount(
             callback,
             blockDevice.blockSize,
             totalBytes,
-            forceRw
+            false
         ) ?: throw IOException("Native NTFS mount returned null.")
 
         if (mountResult.handle == 0L) {
-            throw IOException("Failed to mount NTFS partition (status=${mountResult.statusCode}).")
+            throw NtfsMountException(
+                statusCode = mountResult.statusCode,
+                healthCode = mountResult.healthCode,
+                diagnostic = mountResult.diagnostic
+            )
         }
 
         return NtfsLibaumsFileSystem(mountResult)
@@ -82,6 +88,8 @@ class NtfsLibaumsFileSystem(
         private set
 
     val statusCode: Int = initialResult.statusCode
+    val healthCode: Int = initialResult.healthCode
+    val diagnostic: String = initialResult.diagnostic
     val isReadOnly: Boolean = initialResult.isReadOnly
 
     @Volatile
@@ -164,6 +172,11 @@ class NtfsLibaumsFileSystem(
         return rc
     }
 
+    fun setModifiedTime(path: String, modifiedMs: Long): Int {
+        val h = ensureOpen()
+        return NtfsNativeBridge.nativeSetMtime(h, path, modifiedMs)
+    }
+
     fun renameOrMove(srcPath: String, dstParentPath: String, newName: String): Int {
         val h = ensureOpen()
         val rc = NtfsNativeBridge.nativeRenameOrMove(h, srcPath, dstParentPath, newName)
@@ -178,13 +191,17 @@ class NtfsLibaumsFileSystem(
         return rc
     }
 
+    fun syncVolume(): Int {
+        val h = ensureOpen()
+        return NtfsNativeBridge.nativeSync(h)
+    }
+
     @Synchronized
-    fun close() {
+    fun close(): Int {
         val h = handle
-        if (h != 0L) {
-            handle = 0L
-            NtfsNativeBridge.nativeUnmount(h)
-        }
+        if (h == 0L) return 0
+        handle = 0L
+        return NtfsNativeBridge.nativeUnmount(h)
     }
 
     private fun ensureOpen(): Long {

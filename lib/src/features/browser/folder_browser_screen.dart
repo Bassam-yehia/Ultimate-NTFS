@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/file_icon_badge.dart';
+import '../../core/widgets/ntfs_health_sheet.dart';
 import '../../core/widgets/state_views.dart';
 import '../../storage/domain/file_entry.dart';
 import '../../storage/domain/storage_volume.dart';
@@ -110,6 +111,16 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                       color: Theme.of(context).colorScheme.tertiaryContainer,
                       text: browser.volume.statusMessage ??
                           'Mounted read-only (${browser.volume.filesystemFormat}). Copy from drive works; modifications are disabled.',
+                      actionLabel: browser.volume.isNtfs ? 'Recovery' : null,
+                      onAction: browser.volume.isNtfs
+                          ? () => showNtfsHealthAndRecoverySheet(
+                                context: context,
+                                volume: browser.volume,
+                                onEject: browser.volume.usbDeviceId != null
+                                    ? () => _ejectAndClose(context, browser)
+                                    : null,
+                              )
+                          : null,
                     ),
                   _BreadcrumbBar(
                     crumbs: browser.breadcrumbs,
@@ -162,6 +173,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                                         browser.selectedEntries.first,
                                       )
                                   : null,
+                              onFileSaved: () {
+                                browser.loadDirectory();
+                                context.read<StorageOverviewController>().refresh(silent: true);
+                              },
                             )
                           : null,
                     )
@@ -251,7 +266,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             overflow: TextOverflow.ellipsis,
           ),
           Text(
-            '${browser.volume.filesystemFormat} · ${browser.visibleEntries.length} items',
+            '${browser.volume.isNtfs ? browser.volume.ntfsStatusLabel : browser.volume.filesystemFormat} · ${browser.visibleEntries.length} items',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -259,6 +274,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
         ],
       ),
       actions: [
+        if (browser.volume.isUsb && browser.volume.usbDeviceId != null)
+          IconButton(
+            tooltip: 'Safely eject USB',
+            icon: const Icon(Icons.eject_rounded),
+            onPressed: () => _ejectAndClose(context, browser),
+          ),
         IconButton(
           tooltip: 'Search',
           icon: const Icon(Icons.search_rounded),
@@ -414,7 +435,26 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       onExtractZip: entry.isZipArchive
           ? () => _extractArchive(context, browser, transfer, entry)
           : null,
+      onFileSaved: () {
+        browser.loadDirectory();
+        context.read<StorageOverviewController>().refresh(silent: true);
+      },
     );
+  }
+
+  Future<void> _ejectAndClose(
+    BuildContext context,
+    FolderBrowserController browser,
+  ) async {
+    final ejected = await confirmAndSafelyEjectUsb(
+      context: context,
+      volume: browser.volume,
+      overview: context.read<StorageOverviewController>(),
+      transfer: context.read<TransferController>(),
+    );
+    if (ejected && context.mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _handleMenuAction(
@@ -433,8 +473,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       case 'hidden':
         await browser.setIncludeHidden(!browser.includeHidden);
       case 'eject':
-        await context.read<StorageOverviewController>().ejectVolume(browser.volume);
-        if (context.mounted) Navigator.of(context).pop();
+        await _ejectAndClose(context, browser);
     }
   }
 
@@ -819,6 +858,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                   onExtractZip: entry.isZipArchive && !isReadOnly
                       ? () => _extractArchive(context, browser, transfer, entry)
                       : null,
+                  onFileSaved: () {
+                    browser.loadDirectory();
+                    context.read<StorageOverviewController>().refresh(silent: true);
+                  },
                 );
               },
             ),
@@ -884,11 +927,15 @@ class _StatusWarningBanner extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String text;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   const _StatusWarningBanner({
     required this.icon,
     required this.color,
     required this.text,
+    this.actionLabel,
+    this.onAction,
   });
 
   @override
@@ -907,6 +954,11 @@ class _StatusWarningBanner extends StatelessWidget {
           Expanded(
             child: Text(text, style: Theme.of(context).textTheme.bodySmall),
           ),
+          if (actionLabel != null && onAction != null)
+            TextButton(
+              onPressed: onAction,
+              child: Text(actionLabel!),
+            ),
         ],
       ),
     );

@@ -17,6 +17,7 @@ class TransferController extends ChangeNotifier {
   ClipboardState? _clipboard;
   TransferProgress? _activeProgress;
   CancellationToken? _activeCancelToken;
+  int _activeEditSaves = 0;
   String? _statusMessage;
   String? _errorMessage;
 
@@ -31,6 +32,17 @@ class TransferController extends ChangeNotifier {
   ClipboardState? get clipboard => _clipboard;
   TransferProgress? get activeProgress => _activeProgress;
   bool get isBusy => _activeProgress != null && !(_activeProgress!.isCompleted);
+  bool get hasActiveOperations => isBusy || _activeEditSaves > 0;
+
+  void beginEditSave() {
+    _activeEditSaves++;
+    notifyListeners();
+  }
+
+  void endEditSave() {
+    if (_activeEditSaves > 0) _activeEditSaves--;
+    notifyListeners();
+  }
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   ConflictPromptRequest? get pendingConflict => _pendingConflict;

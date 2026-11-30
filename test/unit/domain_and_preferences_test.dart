@@ -1,5 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_files/src/core/errors/storage_exception.dart';
 import 'package:nova_files/src/core/utils/formatters.dart';
+import 'package:nova_files/src/storage/data/native_storage_bridge.dart';
 import 'package:nova_files/src/storage/domain/file_entry.dart';
 import 'package:nova_files/src/storage/domain/storage_volume.dart';
 import 'package:nova_files/src/storage/services/favorites_recent_service.dart';
@@ -85,6 +88,169 @@ void main() {
       expect(reloaded.showHiddenFiles, isTrue);
       expect(reloaded.largeFileThresholdMb, 100);
       expect(reloaded.themeModeName, 'dark');
+    });
+  });
+
+  group('NtfsHealthState & Status Labels', () {
+    test('maps every NTFS health state to the exact status label', () {
+      const rw = StorageVolumeInfo(
+        id: 'usb_1',
+        label: 'USB',
+        providerKind: StorageProviderKind.usbNtfs,
+        filesystemFormat: 'NTFS',
+        rootPath: '/',
+        healthState: NtfsHealthState.healthy,
+      );
+      expect(rw.ntfsStatusLabel, 'NTFS — Read & Write');
+
+      const ro = StorageVolumeInfo(
+        id: 'usb_2',
+        label: 'USB',
+        providerKind: StorageProviderKind.usbNtfs,
+        filesystemFormat: 'NTFS',
+        rootPath: '/',
+        status: VolumeConnectionStatus.readOnly,
+        healthState: NtfsHealthState.healthy,
+        capabilities: StorageCapabilities.readOnly(),
+      );
+      expect(ro.ntfsStatusLabel, 'NTFS — Read Only');
+
+      const checking = StorageVolumeInfo(
+        id: 'usb_3',
+        label: 'USB',
+        providerKind: StorageProviderKind.usbNtfs,
+        filesystemFormat: 'NTFS',
+        rootPath: '/',
+        healthState: NtfsHealthState.checking,
+      );
+      expect(checking.ntfsStatusLabel, 'NTFS — Checking');
+
+      for (final state in [
+        NtfsHealthState.dirtyVolume,
+        NtfsHealthState.dirtyLogFile,
+        NtfsHealthState.windowsFastStartupOrCache,
+      ]) {
+        final vol = StorageVolumeInfo(
+          id: 'usb_${state.name}',
+          label: 'USB',
+          providerKind: StorageProviderKind.usbNtfs,
+          filesystemFormat: 'NTFS',
+          rootPath: '/',
+          status: VolumeConnectionStatus.readOnly,
+          healthState: state,
+          capabilities: const StorageCapabilities.readOnly(),
+        );
+        expect(vol.ntfsStatusLabel, 'NTFS — Recoverable Error');
+      }
+
+      for (final state in [
+        NtfsHealthState.corrupt,
+        NtfsHealthState.unsupported,
+      ]) {
+        final vol = StorageVolumeInfo(
+          id: 'usb_${state.name}',
+          label: 'USB',
+          providerKind: StorageProviderKind.usbNtfs,
+          filesystemFormat: 'NTFS',
+          rootPath: '/',
+          status: VolumeConnectionStatus.unsupported,
+          healthState: state,
+          capabilities: const StorageCapabilities.readOnly(),
+        );
+        expect(vol.ntfsStatusLabel, 'NTFS — Unsupported State');
+      }
+    });
+  });
+
+  group('NativeStorageBridge health & error mapping', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('com.novafiles.nova_files/storage');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('parses healthState and diagnosticDetail and maps eject/corrupt errors', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'getStorageOverview':
+            return <String, dynamic>{
+              'permissions': <String, dynamic>{
+                'hasAllFilesAccess': true,
+                'hasMediaAccess': true,
+                'supportsUsbHost': true,
+                'androidSdkInt': 34,
+              },
+              'volumes': [
+                <String, dynamic>{
+                  'id': 'usb_99',
+                  'label': 'Win11USB',
+                  'providerKind': 'usbNtfs',
+                  'filesystemFormat': 'NTFS',
+                  'rootPath': '/',
+                  'totalBytes': 1000000,
+                  'freeBytes': 500000,
+                  'isRemovable': true,
+                  'isUsb': true,
+                  'status': 'readOnly',
+                  'healthState': 'windowsFastStartupOrCache',
+                  'diagnosticDetail': 'Windows \$LogFile v2.0 metadata cache is uncheckpointed',
+                  'capabilities': <String, dynamic>{
+                    'canRead': true,
+                    'canWrite': false,
+                    'canCopy': true,
+                  },
+                },
+              ],
+              'usbDevices': const <Map<String, dynamic>>[],
+            };
+          case 'ejectUsbDevice':
+            throw PlatformException(
+              code: 'TRANSFER_IN_PROGRESS',
+              message: 'Cannot eject while writes are running',
+            );
+          case 'mountUsbDevice':
+            throw PlatformException(
+              code: 'CORRUPT_NTFS',
+              message: 'Run chkdsk X: /f on Windows',
+            );
+          default:
+            return null;
+        }
+      });
+
+      final bridge = NativeStorageBridge();
+      final snapshot = await bridge.getStorageOverview();
+      expect(snapshot.volumes.length, 1);
+      final vol = snapshot.volumes.first;
+      expect(vol.healthState, NtfsHealthState.windowsFastStartupOrCache);
+      expect(vol.ntfsStatusLabel, 'NTFS — Recoverable Error');
+      expect(vol.diagnosticDetail, contains('uncheckpointed'));
+      expect(vol.isReadOnly, isTrue);
+
+      await expectLater(
+        bridge.ejectUsbDevice(99),
+        throwsA(
+          isA<StorageException>().having(
+            (e) => e.code,
+            'code',
+            StorageErrorCode.transferInProgress,
+          ),
+        ),
+      );
+
+      await expectLater(
+        bridge.mountUsbDevice(99),
+        throwsA(
+          isA<StorageException>().having(
+            (e) => e.code,
+            'code',
+            StorageErrorCode.corruptFilesystem,
+          ),
+        ),
+      );
     });
   });
 }
