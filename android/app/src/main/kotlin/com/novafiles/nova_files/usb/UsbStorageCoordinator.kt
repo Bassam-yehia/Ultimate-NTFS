@@ -663,6 +663,7 @@ class UsbStorageCoordinator(
     }
 
     fun createUsbDirectory(volumeId: String, parentPath: String, name: String): Map<String, Any?> {
+        validateEntryName(name)
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
         return withDeviceIo(vol.deviceId) {
@@ -689,6 +690,7 @@ class UsbStorageCoordinator(
     }
 
     fun createUsbFile(volumeId: String, parentPath: String, name: String): Map<String, Any?> {
+        validateEntryName(name)
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
         return withDeviceIo(vol.deviceId) {
@@ -726,6 +728,7 @@ class UsbStorageCoordinator(
         targetParentPath: String,
         newName: String
     ): Map<String, Any?> {
+        validateEntryName(newName)
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
         return withDeviceIo(vol.deviceId) {
@@ -813,6 +816,7 @@ class UsbStorageCoordinator(
         fileName: String,
         overwrite: Boolean
     ): String {
+        validateEntryName(fileName)
         val vol = requireVolume(volumeId)
         ensureWritable(vol)
         return withDeviceIo(vol.deviceId) {
@@ -935,13 +939,19 @@ class UsbStorageCoordinator(
     fun abortUsbWriteSession(sessionId: String) {
         val session = writeSessions.remove(sessionId) ?: return
         try {
-            if (!session.isNtfs) {
+            val vol = mountedVolumes[session.volumeId]
+            if (vol != null) {
+                withDeviceIo(vol.deviceId) {
+                    if (!session.isNtfs) {
+                        session.usbFile?.close()
+                        session.usbFile?.delete()
+                    } else {
+                        val fs = vol.fileSystem as? NtfsLibaumsFileSystem
+                        fs?.delete(session.targetPath)
+                    }
+                }
+            } else if (!session.isNtfs) {
                 session.usbFile?.close()
-                session.usbFile?.delete()
-            } else {
-                val vol = mountedVolumes[session.volumeId]
-                val fs = vol?.fileSystem as? NtfsLibaumsFileSystem
-                fs?.delete(session.targetPath)
             }
         } catch (_: Exception) {}
     }
@@ -1159,6 +1169,23 @@ class UsbStorageCoordinator(
         target.delete()
     }
 
+    private fun validateEntryName(name: String) {
+        if (name.isEmpty() || name == "." || name == "..") {
+            throw NativeStorageException("INVALID_PATH", "Invalid name: \"$name\"")
+        }
+        if (name.length > 255) {
+            throw NativeStorageException("INVALID_PATH", "Filename exceeds 255 characters.")
+        }
+        if (name.endsWith(' ') || name.endsWith('.')) {
+            throw NativeStorageException("INVALID_PATH", "Filename cannot end with a space or period.")
+        }
+        for (ch in name) {
+            if (ch.code < 0x20 || ch in "<>:\"/\\|?*") {
+                throw NativeStorageException("INVALID_PATH", "Filename contains unsupported characters.")
+            }
+        }
+    }
+
     private fun normalizeVirtualPath(path: String): String {
         val trimmed = path.trim()
         if (trimmed.isEmpty() || trimmed == "/") return "/"
@@ -1213,6 +1240,7 @@ class UsbStorageCoordinator(
             22 -> throw NativeStorageException("INVALID_PATH", "Invalid NTFS path or filename.")
             28 -> throw NativeStorageException("INSUFFICIENT_SPACE", "Insufficient space on NTFS drive.")
             30 -> throw NativeStorageException("READ_ONLY", "NTFS drive is read-only.")
+            36 -> throw NativeStorageException("INVALID_PATH", "NTFS filename or path is too long (max 255 characters).")
             else -> throw NativeStorageException("IO_ERROR", "NTFS operation failed (errno=$err).")
         }
     }

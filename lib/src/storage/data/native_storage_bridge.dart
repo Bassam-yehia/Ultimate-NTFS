@@ -503,6 +503,26 @@ class NativeStorageBridge {
     }
   }
 
+  Future<void> setUsbModifiedTime(
+    String volumeId,
+    String path,
+    int modifiedMs,
+  ) async {
+    if (modifiedMs <= 0) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'setUsbModifiedTime',
+        <String, dynamic>{
+          'volumeId': volumeId,
+          'path': path,
+          'modifiedMs': modifiedMs,
+        },
+      );
+    } on PlatformException catch (e) {
+      throw _mapPlatformException(e);
+    }
+  }
+
   Future<List<FileEntry>> queryMediaCategory(
     FileCategory category, {
     int limit = 250,

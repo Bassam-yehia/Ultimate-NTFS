@@ -142,6 +142,132 @@ class NativeUsbStorageProvider implements StorageProvider {
     CancellationToken? cancelToken,
     void Function(int bytesWritten)? onProgress,
   }) async {
+    if (overwrite) {
+      final targetPath = Formatters.joinPath(parentPath, fileName);
+      final existing = await stat(volume, targetPath);
+      if (existing != null) {
+        if (existing.isDirectory) {
+          throw StorageException(
+            StorageErrorCode.alreadyExists,
+            'Cannot overwrite a folder with a file: $fileName',
+          );
+        }
+        return _atomicOverwriteStream(
+          volume: volume,
+          parentPath: parentPath,
+          fileName: fileName,
+          targetPath: targetPath,
+          data: data,
+          expectedLength: expectedLength,
+          modifiedAt: modifiedAt,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+      }
+    }
+
+    return _directWriteStream(
+      volume: volume,
+      parentPath: parentPath,
+      fileName: fileName,
+      data: data,
+      expectedLength: expectedLength,
+      overwrite: false,
+      modifiedAt: modifiedAt,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<FileEntry> _atomicOverwriteStream({
+    required StorageVolumeInfo volume,
+    required String parentPath,
+    required String fileName,
+    required String targetPath,
+    required Stream<List<int>> data,
+    int? expectedLength,
+    DateTime? modifiedAt,
+    CancellationToken? cancelToken,
+    void Function(int bytesWritten)? onProgress,
+  }) async {
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final tmpName = '.novafiles.tmp.$stamp';
+    final tmpPath = Formatters.joinPath(parentPath, tmpName);
+    final bakName = '.novafiles.bak.$stamp';
+    final bakPath = Formatters.joinPath(parentPath, bakName);
+
+    final staged = await _directWriteStream(
+      volume: volume,
+      parentPath: parentPath,
+      fileName: tmpName,
+      data: data,
+      expectedLength: expectedLength,
+      overwrite: true,
+      modifiedAt: modifiedAt,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
+    );
+
+    if (expectedLength != null && staged.sizeBytes != expectedLength) {
+      try {
+        await delete(volume, staged.path, recursive: false);
+      } catch (_) {}
+      throw StorageException(
+        StorageErrorCode.ioError,
+        'Staged overwrite verification failed (${staged.sizeBytes} != $expectedLength).',
+      );
+    }
+
+    bool movedToBackup = false;
+    try {
+      await rename(volume, targetPath, bakName);
+      movedToBackup = true;
+      final promoted = await rename(volume, staged.path, fileName);
+      if (modifiedAt != null) {
+        await _bridge.setUsbModifiedTime(
+          volume.id,
+          promoted.path,
+          modifiedAt.millisecondsSinceEpoch,
+        );
+        final refreshed = await stat(volume, promoted.path);
+        try {
+          await delete(volume, bakPath, recursive: false);
+        } catch (_) {}
+        return refreshed ?? promoted;
+      }
+      try {
+        await delete(volume, bakPath, recursive: false);
+      } catch (_) {}
+      return promoted;
+    } catch (e) {
+      if (movedToBackup) {
+        try {
+          if (await stat(volume, targetPath) == null &&
+              await stat(volume, bakPath) != null) {
+            await rename(volume, bakPath, fileName);
+          }
+        } catch (_) {}
+      }
+      try {
+        if (await stat(volume, tmpPath) != null) {
+          await delete(volume, tmpPath, recursive: false);
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<FileEntry> _directWriteStream({
+    required StorageVolumeInfo volume,
+    required String parentPath,
+    required String fileName,
+    required Stream<List<int>> data,
+    int? expectedLength,
+    required bool overwrite,
+    DateTime? modifiedAt,
+    CancellationToken? cancelToken,
+    void Function(int bytesWritten)? onProgress,
+  }) async {
     final sessionId = await _bridge.openUsbWriteSession(
       volume.id,
       parentPath,

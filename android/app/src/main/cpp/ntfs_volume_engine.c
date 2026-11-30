@@ -40,17 +40,20 @@ static int64_t ntfs_time_to_millis(ntfs_time t) {
     return ((int64_t)ts.tv_sec * 1000LL) + (int64_t)(ts.tv_nsec / 1000000LL);
 }
 
-static void build_child_path(const char *parent, const char *name, char *out, size_t out_len) {
+static int build_child_path_checked(const char *parent, const char *name, char *out, size_t out_len) {
+    int n;
     if (!parent || strcmp(parent, "/") == 0 || parent[0] == '\0') {
-        snprintf(out, out_len, "/%s", name);
+        n = snprintf(out, out_len, "/%s", name);
     } else {
         size_t plen = strlen(parent);
         if (parent[plen - 1] == '/') {
-            snprintf(out, out_len, "%s%s", parent, name);
+            n = snprintf(out, out_len, "%s%s", parent, name);
         } else {
-            snprintf(out, out_len, "%s/%s", parent, name);
+            n = snprintf(out, out_len, "%s/%s", parent, name);
         }
     }
+    if (n < 0 || (size_t)n >= out_len) return -ENAMETOOLONG;
+    return 0;
 }
 
 static void populate_entry_from_inode(ntfs_inode *ni, const char *name, NovaNtfsEntry *entry) {
@@ -75,7 +78,45 @@ static void populate_entry_from_inode(ntfs_inode *ni, const char *name, NovaNtfs
 static int validate_entry_name(const char *name) {
     if (!name || name[0] == '\0') return -EINVAL;
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return -EINVAL;
-    if (strchr(name, '/') || strchr(name, '\\')) return -EINVAL;
+    size_t len = strlen(name);
+    if (len > 1020) return -ENAMETOOLONG;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c == '<' || c == '>' || c == ':' || c == '"' ||
+                c == '/' || c == '\\' || c == '|' || c == '?' || c == '*') {
+            return -EINVAL;
+        }
+    }
+    if (name[len - 1] == ' ' || name[len - 1] == '.') {
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static int validate_virtual_path(const char *path) {
+    if (!path || path[0] != '/') return -EINVAL;
+    if (strcmp(path, "/") == 0) return 0;
+    size_t len = strlen(path);
+    if (len >= 2048) return -ENAMETOOLONG;
+    const char *p = path + 1;
+    while (*p) {
+        if (*p == '/') return -EINVAL; /* reject '//' or trailing '/' */
+        const char *seg_start = p;
+        while (*p && *p != '/') {
+            unsigned char c = (unsigned char)*p;
+            if (c < 0x20 || c == '\\') return -EINVAL;
+            p++;
+        }
+        size_t seg_len = (size_t)(p - seg_start);
+        if ((seg_len == 1 && seg_start[0] == '.') ||
+                (seg_len == 2 && seg_start[0] == '.' && seg_start[1] == '.')) {
+            return -EINVAL;
+        }
+        if (*p == '/') {
+            p++;
+            if (*p == '\0') return -EINVAL;
+        }
+    }
     return 0;
 }
 
@@ -367,6 +408,8 @@ static int filldir_callback(void *dirent, const ntfschar *name, const int name_l
 
 int nova_ntfs_list_dir(NovaNtfsVolume *handle, const char *path, int include_hidden, NovaNtfsDirList *out_list) {
     if (!handle || !handle->vol || !path || !out_list) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     memset(out_list, 0, sizeof(*out_list));
 
     pthread_mutex_lock(&handle->lock);
@@ -410,6 +453,8 @@ void nova_ntfs_free_dir_list(NovaNtfsDirList *list) {
 
 int nova_ntfs_stat(NovaNtfsVolume *handle, const char *path, NovaNtfsEntry *out_entry) {
     if (!handle || !handle->vol || !path || !out_entry) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     pthread_mutex_lock(&handle->lock);
     ntfs_inode *ni = ntfs_pathname_to_inode(handle->vol, NULL, path);
     if (!ni) {
@@ -429,7 +474,9 @@ static int create_node_internal(NovaNtfsVolume *handle, const char *parent_path,
         const char *name, mode_t type, NovaNtfsEntry *out_entry) {
     int vrc = validate_entry_name(name);
     if (vrc != 0) return vrc;
-    if (!handle || !handle->vol || !parent_path) return -EINVAL;
+    int prc = validate_virtual_path(parent_path);
+    if (prc != 0) return prc;
+    if (!handle || !handle->vol) return -EINVAL;
 
     pthread_mutex_lock(&handle->lock);
     if (NVolReadOnly(handle->vol)) {
@@ -446,11 +493,14 @@ static int create_node_internal(NovaNtfsVolume *handle, const char *parent_path,
 
     ntfschar *uname = NULL;
     int ulen = ntfs_mbstoucs(name, &uname);
-    if (ulen < 0 || !uname) {
+    if (ulen <= 0 || !uname || ulen > 255) {
+        int err = (ulen > 255 || errno == ENAMETOOLONG)
+                ? -ENAMETOOLONG
+                : (errno ? -errno : -EINVAL);
         free(uname);
         ntfs_inode_close(dir_ni);
         pthread_mutex_unlock(&handle->lock);
-        return -EINVAL;
+        return err;
     }
 
     ntfs_inode *created = ntfs_create(dir_ni, 0, uname, (u8)ulen, type);
@@ -479,6 +529,8 @@ int nova_ntfs_create_file(NovaNtfsVolume *vol, const char *parent_path, const ch
 
 int64_t nova_ntfs_read_file(NovaNtfsVolume *handle, const char *path, int64_t offset, int32_t length, uint8_t *dst) {
     if (!handle || !handle->vol || !path || !dst || offset < 0 || length < 0) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     if (length == 0) return 0;
 
     pthread_mutex_lock(&handle->lock);
@@ -505,6 +557,8 @@ int64_t nova_ntfs_read_file(NovaNtfsVolume *handle, const char *path, int64_t of
 
 int64_t nova_ntfs_write_file(NovaNtfsVolume *handle, const char *path, int64_t offset, int32_t length, const uint8_t *src) {
     if (!handle || !handle->vol || !path || !src || offset < 0 || length < 0) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     if (length == 0) return 0;
 
     pthread_mutex_lock(&handle->lock);
@@ -539,6 +593,8 @@ int64_t nova_ntfs_write_file(NovaNtfsVolume *handle, const char *path, int64_t o
 
 int nova_ntfs_truncate_file(NovaNtfsVolume *handle, const char *path, int64_t new_size) {
     if (!handle || !handle->vol || !path || new_size < 0) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     pthread_mutex_lock(&handle->lock);
     if (NVolReadOnly(handle->vol)) {
         pthread_mutex_unlock(&handle->lock);
@@ -569,6 +625,8 @@ int nova_ntfs_truncate_file(NovaNtfsVolume *handle, const char *path, int64_t ne
 
 int nova_ntfs_set_mtime(NovaNtfsVolume *handle, const char *path, int64_t modified_ms) {
     if (!handle || !handle->vol || !path || modified_ms <= 0) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     pthread_mutex_lock(&handle->lock);
     if (NVolReadOnly(handle->vol)) {
         pthread_mutex_unlock(&handle->lock);
@@ -613,11 +671,17 @@ static int split_parent_and_name(const char *path, char *parent_out, size_t pare
 int nova_ntfs_rename_or_move(NovaNtfsVolume *handle, const char *src_path,
         const char *dst_parent_path, const char *new_name) {
     if (!handle || !handle->vol || !src_path || !dst_parent_path || !new_name) return -EINVAL;
+    int sprc = validate_virtual_path(src_path);
+    if (sprc != 0) return sprc;
+    int dprc = validate_virtual_path(dst_parent_path);
+    if (dprc != 0) return dprc;
     int vrc = validate_entry_name(new_name);
     if (vrc != 0) return vrc;
 
     char dst_full[2048];
-    build_child_path(dst_parent_path, new_name, dst_full, sizeof(dst_full));
+    if (build_child_path_checked(dst_parent_path, new_name, dst_full, sizeof(dst_full)) != 0) {
+        return -ENAMETOOLONG;
+    }
     if (strcmp(src_path, dst_full) == 0) return 0;
 
     size_t src_len = strlen(src_path);
@@ -669,12 +733,15 @@ int nova_ntfs_rename_or_move(NovaNtfsVolume *handle, const char *src_path,
 
     ntfschar *new_uname = NULL;
     int new_ulen = ntfs_mbstoucs(new_name, &new_uname);
-    if (new_ulen < 0 || !new_uname) {
+    if (new_ulen <= 0 || !new_uname || new_ulen > 255) {
+        int err = (new_ulen > 255 || errno == ENAMETOOLONG)
+                ? -ENAMETOOLONG
+                : (errno ? -errno : -EINVAL);
         free(new_uname);
         ntfs_inode_close(dst_dir_ni);
         ntfs_inode_close(src_ni);
         pthread_mutex_unlock(&handle->lock);
-        return -EINVAL;
+        return err;
     }
 
     int err = 0;
@@ -741,7 +808,10 @@ static int delete_recursive_unlocked(NovaNtfsVolume *handle, const char *path) {
 
         for (int i = 0; i < list.count; i++) {
             char child_path[2048];
-            build_child_path(path, list.items[i].name, child_path, sizeof(child_path));
+            if (build_child_path_checked(path, list.items[i].name, child_path, sizeof(child_path)) != 0) {
+                nova_ntfs_free_dir_list(&list);
+                return -ENAMETOOLONG;
+            }
             int rc = delete_recursive_unlocked(handle, child_path);
             if (rc != 0) {
                 nova_ntfs_free_dir_list(&list);
@@ -762,11 +832,14 @@ static int delete_recursive_unlocked(NovaNtfsVolume *handle, const char *path) {
 
     ntfschar *uname = NULL;
     int ulen = ntfs_mbstoucs(name, &uname);
-    if (ulen < 0 || !uname) {
+    if (ulen <= 0 || !uname || ulen > 255) {
+        int err = (ulen > 255 || errno == ENAMETOOLONG)
+                ? -ENAMETOOLONG
+                : (errno ? -errno : -EINVAL);
         free(uname);
         ntfs_inode_close(dir_ni);
         ntfs_inode_close(ni);
-        return -EINVAL;
+        return err;
     }
 
     int err = 0;
@@ -779,6 +852,8 @@ static int delete_recursive_unlocked(NovaNtfsVolume *handle, const char *path) {
 
 int nova_ntfs_delete_recursive(NovaNtfsVolume *handle, const char *path) {
     if (!handle || !handle->vol || !path) return -EINVAL;
+    int prc = validate_virtual_path(path);
+    if (prc != 0) return prc;
     pthread_mutex_lock(&handle->lock);
     if (NVolReadOnly(handle->vol)) {
         pthread_mutex_unlock(&handle->lock);
