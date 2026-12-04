@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_localizations.dart';
 import 'core/theme/app_theme.dart';
 import 'features/home/home_screen.dart';
 import 'features/home/storage_overview_controller.dart';
+import 'features/security/app_lock_controller.dart';
+import 'features/security/app_lock_screen.dart';
 import 'features/transfer/transfer_controller.dart';
 import 'features/transfer/transfer_overlay_widgets.dart';
 import 'storage/data/internal_storage_provider.dart';
@@ -37,25 +40,31 @@ class ThemeController extends ChangeNotifier {
   }
 }
 
-/// Root widget for NovaFiles configured with Material 3 and Provider.
+/// Root widget for Ultimate NTFS configured with Material 3, localization, App Lock, and Provider.
 class NovaFilesApp extends StatefulWidget {
   final StorageRepository? repositoryOverride;
   final UserStoragePreferences? preferencesOverride;
+  final AppLockController? appLockOverride;
+  final Locale? localeOverride;
 
   const NovaFilesApp({
     super.key,
     this.repositoryOverride,
     this.preferencesOverride,
+    this.appLockOverride,
+    this.localeOverride,
   });
 
   @override
   State<NovaFilesApp> createState() => _NovaFilesAppState();
 }
 
-class _NovaFilesAppState extends State<NovaFilesApp> {
+class _NovaFilesAppState extends State<NovaFilesApp>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final ThemeController _themeController;
   late final UserStoragePreferences _preferences;
+  late final AppLockController _appLockController;
   late final StorageRepository _repository;
   late final FileTransferService _transferService;
   late final ArchiveService _archiveService;
@@ -63,8 +72,10 @@ class _NovaFilesAppState extends State<NovaFilesApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _themeController = ThemeController();
     _preferences = widget.preferencesOverride ?? UserStoragePreferences();
+    _appLockController = widget.appLockOverride ?? AppLockController();
 
     if (widget.repositoryOverride != null) {
       _repository = widget.repositoryOverride!;
@@ -80,6 +91,9 @@ class _NovaFilesAppState extends State<NovaFilesApp> {
       );
     }
 
+    _repository.onSystemPromptLaunched =
+        _appLockController.suppressNextResumeLock;
+
     _transferService = FileTransferService(_repository);
     _archiveService = ArchiveService(_repository);
 
@@ -88,13 +102,25 @@ class _NovaFilesAppState extends State<NovaFilesApp> {
         _themeController.applyThemeModeName(_preferences.themeModeName);
       }
     });
+    if (!_appLockController.isInitialized) {
+      _appLockController.initialize();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appLockController.onLifecycleChanged(state);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _themeController.dispose();
     if (widget.preferencesOverride == null) {
       _preferences.dispose();
+    }
+    if (widget.appLockOverride == null) {
+      _appLockController.dispose();
     }
     super.dispose();
   }
@@ -107,6 +133,9 @@ class _NovaFilesAppState extends State<NovaFilesApp> {
         ChangeNotifierProvider<UserStoragePreferences>.value(
           value: _preferences,
         ),
+        ChangeNotifierProvider<AppLockController>.value(
+          value: _appLockController,
+        ),
         Provider<StorageRepository>.value(value: _repository),
         ChangeNotifierProvider<StorageOverviewController>(
           create: (_) => StorageOverviewController(_repository),
@@ -118,18 +147,27 @@ class _NovaFilesAppState extends State<NovaFilesApp> {
           ),
         ),
       ],
-      child: Consumer<ThemeController>(
-        builder: (context, themeController, _) {
+      child: Consumer2<ThemeController, UserStoragePreferences>(
+        builder: (context, themeController, prefs, _) {
+          final selectedLocale = widget.localeOverride ??
+              (prefs.localeCode != null ? Locale(prefs.localeCode!) : null);
+
           return MaterialApp(
             navigatorKey: _navigatorKey,
-            title: 'Ultimate NTFS',
+            onGenerateTitle: (context) =>
+                AppLocalizations.of(context)?.appTitle ?? 'Ultimate NTFS',
             debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
+            locale: selectedLocale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: AppTheme.light(locale: selectedLocale),
+            darkTheme: AppTheme.dark(locale: selectedLocale),
             themeMode: themeController.themeMode,
-            builder: (context, child) => TransferOverlayListener(
-              navigatorKey: _navigatorKey,
-              child: child ?? const SizedBox.shrink(),
+            builder: (context, child) => AppLockGate(
+              child: TransferOverlayListener(
+                navigatorKey: _navigatorKey,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
             home: const HomeScreen(),
           );

@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../l10n/app_localizations.dart';
 import '../../features/home/storage_overview_controller.dart';
 import '../../features/transfer/transfer_controller.dart';
 import '../../storage/domain/storage_volume.dart';
 import '../constants/app_spacing.dart';
+import '../l10n/l10n_extensions.dart';
 
 /// Displays verified NTFS filesystem health diagnostics and actionable Windows recovery steps.
 Future<void> showNtfsHealthAndRecoverySheet({
@@ -35,26 +39,24 @@ Future<bool> confirmAndSafelyEjectUsb({
   required StorageOverviewController overview,
   required TransferController transfer,
 }) async {
+  final l10n = context.l10n;
   if (transfer.hasActiveOperations) {
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Transfer or save in progress'),
-        content: const Text(
-          'A file transfer or edit save is currently active. Safely wait for it to finish, '
-          'or cancel the active transfer before ejecting the USB drive.',
-        ),
+        title: Text(l10n.transferInProgressTitle),
+        content: Text(l10n.transferInProgressMessage),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop('keep'),
-            child: const Text('Keep Mounted'),
+            child: Text(l10n.keepMountedButton),
           ),
           FilledButton(
             onPressed: () {
               transfer.cancelActiveTransfer();
               Navigator.of(ctx).pop('cancelled');
             },
-            child: const Text('Cancel Transfer'),
+            child: Text(l10n.cancelTransferButton),
           ),
         ],
       ),
@@ -67,19 +69,16 @@ Future<bool> confirmAndSafelyEjectUsb({
 
   try {
     await overview.ejectVolume(volume);
+    unawaited(HapticFeedback.lightImpact());
     if (!context.mounted) return true;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '"${volume.label}" safely unmounted & cache flushed. Safe to unplug or tap Mount to reconnect.',
-        ),
-      ),
+      SnackBar(content: Text(l10n.safeEjectSuccessSnack(volume.label))),
     );
     return true;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Safe eject failed: $e')),
+        SnackBar(content: Text(l10n.safeEjectFailedSnack(e.toString()))),
       );
     }
     return false;
@@ -98,8 +97,9 @@ class _NtfsHealthSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusLabel = volume.ntfsStatusLabel;
-    final info = _describeHealth(volume);
+    final l10n = context.l10n;
+    final statusLabel = volume.localizedNtfsStatus(l10n);
+    final info = _describeHealth(volume, l10n);
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -147,7 +147,7 @@ class _NtfsHealthSheet extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  'Driver diagnostic: ${volume.diagnosticDetail}',
+                  l10n.driverDiagnosticLabel(volume.diagnosticDetail!),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontFamily: 'monospace',
                   ),
@@ -156,22 +156,17 @@ class _NtfsHealthSheet extends StatelessWidget {
             ],
             if (info.showChkdskCard) ...[
               const SizedBox(height: AppSpacing.md),
-              const _CommandRecoveryCard(
-                title: 'Windows Filesystem Check (Recommended)',
-                steps:
-                    'Connect this USB drive to a Windows PC, open Command Prompt (Admin), and run '
-                    '(replacing X: with your drive letter), then click "Safely Remove Hardware":',
+              _CommandRecoveryCard(
+                title: l10n.windowsChkdskTitle,
+                steps: l10n.windowsChkdskSteps,
                 command: 'chkdsk X: /f',
               ),
             ],
             if (info.showFastStartupCard) ...[
               const SizedBox(height: AppSpacing.md),
-              const _CommandRecoveryCard(
-                title: 'Disable Windows Fast Startup / Full Shutdown',
-                steps:
-                    '1. On Windows: Control Panel -> Power Options -> Choose what the power buttons do -> '
-                    'uncheck "Turn on fast startup".\n'
-                    '2. Connect the drive, perform a Restart or full shutdown command below, then safely eject:',
+              _CommandRecoveryCard(
+                title: l10n.windowsFastStartupTitle,
+                steps: l10n.windowsFastStartupSteps,
                 command: 'shutdown /s /f /t 0',
               ),
             ],
@@ -183,13 +178,13 @@ class _NtfsHealthSheet extends StatelessWidget {
                   OutlinedButton.icon(
                     onPressed: onEject,
                     icon: const Icon(Icons.eject_rounded),
-                    label: const Text('Safely Eject USB'),
+                    label: Text(l10n.safelyEjectUsbMenu),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                 ],
                 FilledButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Close'),
+                  child: Text(l10n.closeButton),
                 ),
               ],
             ),
@@ -199,86 +194,73 @@ class _NtfsHealthSheet extends StatelessWidget {
     );
   }
 
-  _HealthPresentation _describeHealth(StorageVolumeInfo vol) {
+  _HealthPresentation _describeHealth(
+    StorageVolumeInfo vol,
+    AppLocalizations l10n,
+  ) {
     switch (vol.healthState) {
       case NtfsHealthState.healthy:
         if (!vol.isReadOnly) {
-          return const _HealthPresentation(
+          return _HealthPresentation(
             icon: Icons.verified_rounded,
             isError: false,
-            explanation:
-                'This NTFS volume passed journal and metadata checks and is mounted with full '
-                'Read & Write access. Always use Safely Eject before unplugging the USB cable.',
+            explanation: l10n.ntfsHealthyRwExplanation,
             showChkdskCard: false,
             showFastStartupCard: false,
           );
         }
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.lock_outline_rounded,
           isError: false,
-          explanation:
-              'This NTFS volume is mounted Read-Only. Reading and copying files off the drive works safely.',
+          explanation: l10n.ntfsHealthyRoExplanation,
           showChkdskCard: false,
           showFastStartupCard: false,
         );
       case NtfsHealthState.dirtyVolume:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.warning_amber_rounded,
           isError: true,
-          explanation:
-              'The NTFS \$Volume dirty bit is set. Because userspace drivers cannot perform full '
-              'structural NTFS repair, writes are blocked to prevent data loss. You can safely '
-              'read and copy files off this drive now.',
+          explanation: l10n.ntfsDirtyVolumeExplanation,
           showChkdskCard: true,
           showFastStartupCard: false,
         );
       case NtfsHealthState.dirtyLogFile:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.warning_amber_rounded,
           isError: true,
-          explanation:
-              'The NTFS \$LogFile journal indicates an improper ejection or unexpected disconnect '
-              'without a clean Windows dismount. Mounted Read-Only to avoid corrupting uncommitted '
-              'directory or allocation entries.',
+          explanation: l10n.ntfsDirtyLogExplanation,
           showChkdskCard: true,
           showFastStartupCard: false,
         );
       case NtfsHealthState.windowsFastStartupOrCache:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.power_settings_new_rounded,
           isError: true,
-          explanation:
-              'Windows Hibernation (hiberfil.sys), Fast Startup, or an uncheckpointed Windows NTFS '
-              'metadata cache was detected. Writing from Android could conflict with cached Windows state, '
-              'so the drive is mounted Read-Only.',
+          explanation: l10n.ntfsFastStartupExplanation,
           showChkdskCard: true,
           showFastStartupCard: true,
         );
       case NtfsHealthState.corrupt:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.error_outline_rounded,
           isError: true,
-          explanation:
-              'NTFS filesystem structure errors (\$MFT/\$MFTMirr or \$LogFile inconsistencies) were detected. '
-              'Automatic destructive repairs are disabled to protect your data. Copy important files off '
-              'in Read-Only mode, then repair the drive on Windows.',
+          explanation: l10n.ntfsCorruptExplanation,
           showChkdskCard: true,
           showFastStartupCard: false,
         );
       case NtfsHealthState.checking:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.hourglass_top_rounded,
           isError: false,
-          explanation: 'Checking NTFS volume health and partition headers...',
+          explanation: l10n.ntfsCheckingExplanation,
           showChkdskCard: false,
           showFastStartupCard: false,
         );
       case NtfsHealthState.unsupported:
-        return const _HealthPresentation(
+        return _HealthPresentation(
           icon: Icons.block_rounded,
           isError: true,
-          explanation:
-              'This NTFS volume is in an unsupported or hardware read-only state and cannot be modified safely.',
+          explanation: l10n.ntfsUnsupportedExplanation,
           showChkdskCard: true,
           showFastStartupCard: false,
         );
@@ -319,6 +301,7 @@ class _CommandRecoveryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Card(
       color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.55),
       child: Padding(
@@ -344,28 +327,34 @@ class _CommandRecoveryCard extends StatelessWidget {
                 color: theme.colorScheme.surface,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SelectableText(
-                      command,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontFamily: 'monospace',
-                        fontWeight: FontWeight.w700,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        command,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy command',
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: command));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Copied "$command"')),
-                      );
-                    },
-                  ),
-                ],
+                    IconButton(
+                      tooltip: l10n.copyCommandTooltip,
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: command));
+                        HapticFeedback.selectionClick();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(l10n.copiedCommandSnack(command)),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

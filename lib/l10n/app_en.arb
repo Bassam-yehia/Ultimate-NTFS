@@ -1,0 +1,419 @@
+{
+  "@@locale": "en",
+  "appTitle": "Ultimate NTFS",
+  "refreshStorageTooltip": "Refresh storage",
+  "settingsDiagnosticsTooltip": "Settings & Diagnostics",
+  "storageSectionTitle": "Storage",
+  "linkFolderLabel": "Link folder",
+  "categoriesSectionTitle": "Categories",
+  "quickAccessSectionTitle": "Quick access",
+  "allFilesAccessNeeded": "All files access needed",
+  "allFilesAccessMessage": "Allow access to browse and manage internal storage folders.",
+  "allowButton": "Allow",
+  "usbUaspOnlyWarning": "UASP-only transport detected (BOT required)",
+  "usbCheckingPartitions": "NTFS — Checking partitions & filesystem health...",
+  "usbUnmountedHint": "Unmounted USB OTG drive (e.g., NTFS) — tap to access",
+  "mountButton": "Mount",
+  "noReadablePartitionsSnack": "No readable FAT32 or NTFS partitions found on USB drive.",
+  "noStorageDetectedTitle": "No storage volumes detected",
+  "noStorageDetectedSubtitle": "Pull down to refresh or link a folder via Storage Access Framework.",
+  "volumeConnected": "Connected",
+  "volumeTapToGrant": "Tap to grant access",
+  "volumeReadOnly": "Read-Only",
+  "volumeUnsupported": "Unsupported",
+  "volumeDisconnected": "Disconnected",
+  "volumeCapacityStatus": "{used} / {total} · {free} free · {status}",
+  "@volumeCapacityStatus": {
+    "placeholders": {
+      "used": {"type": "String"},
+      "total": {"type": "String"},
+      "free": {"type": "String"},
+      "status": {"type": "String"}
+    }
+  },
+  "viewNtfsHealthLink": "View NTFS health & Windows recovery guide (chkdsk /f)",
+  "safelyEjectingTooltip": "Safely ejecting...",
+  "safelyEjectUsbTooltip": "Safely eject USB",
+  "categoryImages": "Images",
+  "categoryVideos": "Videos",
+  "categoryAudio": "Audio",
+  "categoryDocuments": "Documents",
+  "categoryDownloads": "Downloads",
+  "categoryApks": "APKs",
+  "categoryArchives": "Archives",
+  "categoryRecent": "Recent",
+  "recentFilesTitle": "Recent files",
+  "recentCountCached": "{count} cached",
+  "@recentCountCached": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "favoritesTitle": "Favorites",
+  "largeFilesTitle": "Large files",
+  "largeThresholdLabel": ">{mb} MB",
+  "@largeThresholdLabel": {
+    "placeholders": {
+      "mb": {"type": "int"}
+    }
+  },
+  "recentlyModifiedTitle": "Recently modified",
+  "analyzeStorageTitle": "Analyze storage",
+  "analyzeStorageSummary": "{used} used of {total} ({free} available across {count, plural, =1{1 mounted volume} other{{count} mounted volumes}})",
+  "@analyzeStorageSummary": {
+    "placeholders": {
+      "used": {"type": "String"},
+      "total": {"type": "String"},
+      "free": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+  "ntfsStatusChecking": "NTFS — Checking",
+  "ntfsStatusUnsupported": "NTFS — Unsupported State",
+  "ntfsStatusRecoverableError": "NTFS — Recoverable Error",
+  "ntfsStatusReadOnly": "NTFS — Read Only",
+  "ntfsStatusReadWrite": "NTFS — Read & Write",
+  "settingsTitle": "Settings & Storage Diagnostics",
+  "appearanceSection": "Appearance",
+  "themeLabel": "Theme",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "languageLabel": "Language",
+  "languageSystemDefault": "System default",
+  "selectLanguageTitle": "Choose Language",
+  "securityPrivacySection": "Security & App Lock",
+  "appLockTitle": "App Lock (PIN / Password)",
+  "appLockEnabledSubtitle": "Protected with PIN",
+  "appLockEnabledBiometricSubtitle": "Protected with PIN & Fingerprint",
+  "appLockDisabledSubtitle": "Require fingerprint or PIN when opening the app",
+  "fingerprintUnlockTitle": "Unlock with Fingerprint",
+  "fingerprintUnlockSubtitle": "Use biometric authentication alongside your backup PIN",
+  "fingerprintUnavailableSubtitle": "No enrolled biometrics or sensor available on this device",
+  "changePinTitle": "Change PIN / Password",
+  "changePinSubtitle": "Update your backup unlock PIN",
+  "autoLockTimingTitle": "Auto-lock timing",
+  "autoLockImmediate": "Immediately",
+  "autoLock30s": "After 30 seconds",
+  "autoLockLaunchOnly": "App launch only",
+  "fileBrowsingSection": "File Browsing",
+  "showHiddenFilesTitle": "Show hidden files",
+  "showHiddenFilesSubtitle": "Display files and folders starting with \".\"",
+  "largeFileThresholdTitle": "Large file threshold",
+  "largeFileThresholdSubtitle": "Highlight files larger than {mb} MB",
+  "@largeFileThresholdSubtitle": {
+    "placeholders": {
+      "mb": {"type": "int"}
+    }
+  },
+  "mbUnit": "{mb} MB",
+  "@mbUnit": {
+    "placeholders": {
+      "mb": {"type": "int"}
+    }
+  },
+  "permissionsUsbSection": "Android Permissions & USB Host Status",
+  "allFilesAccessInternalTitle": "All Files Access (Internal Storage)",
+  "grantedLabel": "Granted",
+  "notGrantedInternalSubtitle": "Not granted — required for full internal folder management",
+  "grantButton": "Grant",
+  "usbHostOtgTitle": "Android USB Host OTG Support",
+  "usbHostSupportedSubtitle": "Hardware supports USB OTG Mass Storage (BOT)",
+  "usbHostUnsupportedSubtitle": "Not detected by current environment",
+  "storageEnginesTitle": "NTFS & FAT32 Storage Engines",
+  "storageEnginesSubtitle": "OS-mounted drives use Android SAF; unmounted USB OTG drives use libaums (Apache-2.0) for FAT32 and libntfs-3g (GPL-2.0+) for NTFS.",
+  "appLockScreenTitle": "Ultimate NTFS Locked",
+  "appLockScreenSubtitle": "Unlock with fingerprint or enter your PIN",
+  "setPinTitle": "Set App PIN",
+  "setPinSubtitle": "Choose a 4 to 8 digit PIN to protect Ultimate NTFS",
+  "confirmPinTitle": "Confirm App PIN",
+  "confirmPinSubtitle": "Re-enter your PIN to confirm",
+  "verifyCurrentPinTitle": "Enter Current PIN",
+  "verifyToDisableLockSubtitle": "Confirm your PIN to turn off App Lock",
+  "pinDigitRequirementError": "PIN must be 4 to 8 digits",
+  "pinsDoNotMatchError": "PINs do not match. Try again.",
+  "wrongPinError": "Incorrect PIN. Please try again.",
+  "wrongPinAttemptsRemaining": "Incorrect PIN ({remaining} attempts before cooldown)",
+  "@wrongPinAttemptsRemaining": {
+    "placeholders": {
+      "remaining": {"type": "int"}
+    }
+  },
+  "lockoutWaitMessage": "Too many attempts. Try again in {seconds}s",
+  "@lockoutWaitMessage": {
+    "placeholders": {
+      "seconds": {"type": "int"}
+    }
+  },
+  "useFingerprintButton": "Use Fingerprint",
+  "biometricPromptReason": "Verify your identity to unlock Ultimate NTFS",
+  "biometricVerifyEnableReason": "Scan your fingerprint to enable biometric unlock",
+  "biometricVerifyDisableReason": "Verify your identity to disable App Lock",
+  "pinCreatedSnack": "App Lock PIN enabled.",
+  "pinUpdatedSnack": "App PIN updated.",
+  "appLockDisabledSnack": "App Lock disabled.",
+  "biometricEnabledSnack": "Fingerprint unlock enabled.",
+  "biometricDisabledSnack": "Fingerprint unlock disabled.",
+  "biometricFailedOrCancelledSnack": "Fingerprint verification cancelled or unavailable.",
+  "numpadBackspaceTooltip": "Delete digit",
+  "selectedCountLabel": "{count} selected",
+  "@selectedCountLabel": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "selectAllLabel": "Select all",
+  "searchInFolderHint": "Search in folder...",
+  "itemsCountMeta": "{format} · {count, plural, =0{0 items} =1{1 item} other{{count} items}}",
+  "@itemsCountMeta": {
+    "placeholders": {
+      "format": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+  "searchTooltip": "Search",
+  "gridViewTooltip": "Grid view",
+  "listViewTooltip": "List view",
+  "sortByMenu": "Sort by...",
+  "refreshMenu": "Refresh",
+  "safelyEjectUsbMenu": "Safely eject USB",
+  "usbDisconnectedBanner": "USB drive disconnected. Return home or reconnect the drive.",
+  "mountedReadOnlyBanner": "Mounted read-only ({format}). Copy from drive works; modifications are disabled.",
+  "@mountedReadOnlyBanner": {
+    "placeholders": {
+      "format": {"type": "String"}
+    }
+  },
+  "recoveryAction": "Recovery",
+  "noMatchingFilesTitle": "No matching files",
+  "folderEmptyTitle": "This folder is empty",
+  "tryDifferentKeyword": "Try a different keyword.",
+  "noFilesInDirectory": "No files in this directory.",
+  "emptyFolderActionHint": "Tap + to create a folder or paste copied items here.",
+  "newFolderButton": "New Folder",
+  "newButtonTooltip": "New",
+  "copiedToClipboardMoveSnack": "Ready to move. Navigate to destination and tap Paste here.",
+  "copiedToClipboardCopySnack": "Copied. Navigate to destination and tap Paste here.",
+  "sourceDriveDisconnectedSnack": "Source drive is no longer connected.",
+  "newFolderMenu": "New folder",
+  "newEmptyFileMenu": "New empty file",
+  "createFolderTitle": "Create folder",
+  "folderNameHint": "Folder name",
+  "createButton": "Create",
+  "createFileTitle": "Create file",
+  "fileNameHint": "notes.txt",
+  "renameTitle": "Rename",
+  "deletePermanentlyTitle": "Delete permanently?",
+  "deletePermanentlyMessage": "Permanently delete {count, plural, =1{1 selected item} other{{count} selected items}}? This cannot be undone.",
+  "@deletePermanentlyMessage": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "cancelButton": "Cancel",
+  "deleteButton": "Delete",
+  "compressToZipTitle": "Compress to ZIP",
+  "compressButton": "Compress",
+  "selectFilesToShareSnack": "Select one or more files to share.",
+  "folderLabel": "Folder",
+  "propertiesPreviewMenu": "Properties & Preview",
+  "moreActionsTooltip": "More actions",
+  "sortFilesByTitle": "Sort files by",
+  "sortFieldName": "Name",
+  "sortFieldSize": "Size",
+  "sortFieldDateModified": "Date modified",
+  "sortFieldType": "Type",
+  "ascendingOrderTitle": "Ascending order",
+  "copyAction": "Copy",
+  "moveAction": "Move",
+  "zipAction": "Zip",
+  "shareAction": "Share",
+  "detailsAction": "Details",
+  "refreshTooltip": "Refresh",
+  "noItemsInCategoryTitle": "No items in {category}",
+  "@noItemsInCategoryTitle": {
+    "placeholders": {
+      "category": {"type": "String"}
+    }
+  },
+  "categoryEmptyMessage": "Items appear here when present in Android storage and granted permissions.",
+  "copyToAnotherDriveTooltip": "Copy to another folder or USB",
+  "copiedItemReadySnack": "Copied \"{name}\". Open destination drive and tap Paste here.",
+  "@copiedItemReadySnack": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "couldNotLoadStorageTitle": "Could not load storage",
+  "retryButton": "Retry",
+  "removeFromFavoritesTooltip": "Remove from Favorites",
+  "addToFavoritesTooltip": "Add to Favorites",
+  "editFileContentsLabel": "Edit file contents",
+  "savingLabel": "Saving...",
+  "saveToDriveLabel": "Save to Drive",
+  "savedFileToDriveSnack": "Saved {name} ({size}) to {format}.",
+  "@savedFileToDriveSnack": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "size": {"type": "String"},
+      "format": {"type": "String"}
+    }
+  },
+  "saveFailedSnack": "Save failed: {error}",
+  "@saveFailedSnack": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "couldNotCalculateSizeSnack": "Could not calculate size: {error}",
+  "@couldNotCalculateSizeSnack": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "previewUnavailable": "Preview unavailable: {error}",
+  "@previewUnavailable": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "metadataStorageLabel": "Storage",
+  "metadataPathLabel": "Path",
+  "metadataTypeLabel": "Type",
+  "metadataGenericFileType": "File",
+  "metadataExtFileType": "{ext} file",
+  "@metadataExtFileType": {
+    "placeholders": {
+      "ext": {"type": "String"}
+    }
+  },
+  "metadataSizeLabel": "Size",
+  "metadataSizeBytes": "{formatted} ({bytes} bytes)",
+  "@metadataSizeBytes": {
+    "placeholders": {
+      "formatted": {"type": "String"},
+      "bytes": {"type": "int"}
+    }
+  },
+  "metadataTapCalculate": "Tap Calculate below",
+  "metadataModifiedLabel": "Modified",
+  "metadataAccessLabel": "Access",
+  "metadataAccessReadOnly": "Read-only",
+  "metadataAccessReadWrite": "Read / Write",
+  "editFileButton": "Edit File",
+  "calculatingLabel": "Calculating...",
+  "calculateSizeButton": "Calculate Size",
+  "openWithButton": "Open With",
+  "extractZipButton": "Extract ZIP",
+  "transferInProgressTitle": "Transfer or save in progress",
+  "transferInProgressMessage": "A file transfer or edit save is currently active. Safely wait for it to finish, or cancel the active transfer before ejecting the USB drive.",
+  "keepMountedButton": "Keep Mounted",
+  "cancelTransferButton": "Cancel Transfer",
+  "safeEjectSuccessSnack": "\"{label}\" safely unmounted & cache flushed. Safe to unplug or tap Mount to reconnect.",
+  "@safeEjectSuccessSnack": {
+    "placeholders": {
+      "label": {"type": "String"}
+    }
+  },
+  "safeEjectFailedSnack": "Safe eject failed: {error}",
+  "@safeEjectFailedSnack": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "driverDiagnosticLabel": "Driver diagnostic: {detail}",
+  "@driverDiagnosticLabel": {
+    "placeholders": {
+      "detail": {"type": "String"}
+    }
+  },
+  "windowsChkdskTitle": "Windows Filesystem Check (Recommended)",
+  "windowsChkdskSteps": "Connect this USB drive to a Windows PC, open Command Prompt (Admin), and run (replacing X: with your drive letter), then click \"Safely Remove Hardware\":",
+  "windowsFastStartupTitle": "Disable Windows Fast Startup / Full Shutdown",
+  "windowsFastStartupSteps": "1. On Windows: Control Panel -> Power Options -> Choose what the power buttons do -> uncheck \"Turn on fast startup\".\n2. Connect the drive, perform a Restart or full shutdown command below, then safely eject:",
+  "closeButton": "Close",
+  "ntfsHealthyRwExplanation": "This NTFS volume passed journal and metadata checks and is mounted with full Read & Write access. Always use Safely Eject before unplugging the USB cable.",
+  "ntfsHealthyRoExplanation": "This NTFS volume is mounted Read-Only. Reading and copying files off the drive works safely.",
+  "ntfsDirtyVolumeExplanation": "The NTFS $Volume dirty bit is set. Because userspace drivers cannot perform full structural NTFS repair, writes are blocked to prevent data loss. You can safely read and copy files off this drive now.",
+  "ntfsDirtyLogExplanation": "The NTFS $LogFile journal indicates an improper ejection or unexpected disconnect without a clean Windows dismount. Mounted Read-Only to avoid corrupting uncommitted directory or allocation entries.",
+  "ntfsFastStartupExplanation": "Windows Hibernation (hiberfil.sys), Fast Startup, or an uncheckpointed Windows NTFS metadata cache was detected. Writing from Android could conflict with cached Windows state, so the drive is mounted Read-Only.",
+  "ntfsCorruptExplanation": "NTFS filesystem structure errors ($MFT/$MFTMirr or $LogFile inconsistencies) were detected. Automatic destructive repairs are disabled to protect your data. Copy important files off in Read-Only mode, then repair the drive on Windows.",
+  "ntfsCheckingExplanation": "Checking NTFS volume health and partition headers...",
+  "ntfsUnsupportedExplanation": "This NTFS volume is in an unsupported or hardware read-only state and cannot be modified safely.",
+  "copyCommandTooltip": "Copy command",
+  "copiedCommandSnack": "Copied \"{command}\"",
+  "@copiedCommandSnack": {
+    "placeholders": {
+      "command": {"type": "String"}
+    }
+  },
+  "fileExistsTitle": "File already exists",
+  "fileExistsMessage": "\"{fileName}\" already exists in the destination folder.",
+  "@fileExistsMessage": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "existingSizeLabel": "Existing size: {size}",
+  "@existingSizeLabel": {
+    "placeholders": {
+      "size": {"type": "String"}
+    }
+  },
+  "incomingSizeLabel": "Incoming size: {size}",
+  "@incomingSizeLabel": {
+    "placeholders": {
+      "size": {"type": "String"}
+    }
+  },
+  "applyToAllConflictsLabel": "Apply to all remaining conflicts",
+  "skipButton": "Skip",
+  "keepBothButton": "Keep Both",
+  "replaceButton": "Replace",
+  "copyingFilesLabel": "Copying files",
+  "movingFilesLabel": "Moving files",
+  "compressingZipLabel": "Compressing ZIP",
+  "extractingZipLabel": "Extracting ZIP",
+  "clipboardMoveStatus": "Move {count, plural, =1{1 item} other{{count} items}} to {target}",
+  "@clipboardMoveStatus": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "target": {"type": "String"}
+    }
+  },
+  "clipboardCopyStatus": "Copy {count, plural, =1{1 item} other{{count} items}} to {target}",
+  "@clipboardCopyStatus": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "target": {"type": "String"}
+    }
+  },
+  "readOnlyButton": "Read-Only",
+  "pasteHereButton": "Paste here",
+  "transferMovedSnack": "Moved {count, plural, =1{1 item} other{{count} items}}.",
+  "@transferMovedSnack": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "transferCopiedSnack": "Copied {count, plural, =1{1 item} other{{count} items}}.",
+  "@transferCopiedSnack": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "transferCreatedSnack": "Created {name}.",
+  "@transferCreatedSnack": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "transferExtractedSnack": "Extracted {count, plural, =1{1 file} other{{count} files}}.",
+  "@transferExtractedSnack": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "unavailableLabel": "Unavailable",
+  "unknownLabel": "Unknown"
+}

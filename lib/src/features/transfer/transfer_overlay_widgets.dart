@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_spacing.dart';
+import '../../core/l10n/l10n_extensions.dart';
 import '../../core/utils/formatters.dart';
 import '../../storage/domain/transfer_models.dart';
 import 'transfer_controller.dart';
@@ -62,18 +63,34 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
     return Stack(
       children: [
         widget.child,
-        if (controller.activeProgress != null)
-          Positioned(
-            left: AppSpacing.md,
-            right: AppSpacing.md,
-            bottom: AppSpacing.md,
-            child: SafeArea(
-              child: _TransferProgressCard(
-                progress: controller.activeProgress!,
-                onCancel: controller.cancelActiveTransfer,
+        PositionedDirectional(
+          start: AppSpacing.md,
+          end: AppSpacing.md,
+          bottom: AppSpacing.md,
+          child: SafeArea(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) => SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.25),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: FadeTransition(opacity: anim, child: child),
               ),
+              child: controller.activeProgress != null
+                  ? _TransferProgressCard(
+                      key: const ValueKey('transfer_progress_card'),
+                      progress: controller.activeProgress!,
+                      onCancel: controller.cancelActiveTransfer,
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('transfer_progress_empty'),
+                    ),
             ),
           ),
+        ),
       ],
     );
   }
@@ -83,6 +100,7 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
     ConflictPromptRequest request,
   ) {
     var applyToAll = false;
+    final l10n = context.l10n;
     return showDialog<ConflictResolution>(
       context: context,
       barrierDismissible: false,
@@ -90,23 +108,31 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
         return StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
-              title: const Text('File already exists'),
+              title: Text(l10n.fileExistsTitle),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '"${request.fileName}" already exists in the destination folder.',
-                  ),
+                  Text(l10n.fileExistsMessage(request.fileName)),
                   const SizedBox(height: AppSpacing.sm),
                   if (request.existingTarget != null)
                     Text(
-                      'Existing size: ${Formatters.formatBytes(request.existingTarget!.sizeBytes)}',
+                      l10n.existingSizeLabel(
+                        Formatters.formatBytes(
+                          request.existingTarget!.sizeBytes,
+                          unavailableLabel: l10n.unavailableLabel,
+                        ),
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   if (request.incomingBytes != null)
                     Text(
-                      'Incoming size: ${Formatters.formatBytes(request.incomingBytes)}',
+                      l10n.incomingSizeLabel(
+                        Formatters.formatBytes(
+                          request.incomingBytes,
+                          unavailableLabel: l10n.unavailableLabel,
+                        ),
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   const SizedBox(height: AppSpacing.sm),
@@ -114,7 +140,7 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
                     contentPadding: EdgeInsets.zero,
                     value: applyToAll,
                     onChanged: (v) => setState(() => applyToAll = v ?? false),
-                    title: const Text('Apply to all remaining conflicts'),
+                    title: Text(l10n.applyToAllConflictsLabel),
                     controlAffinity: ListTileControlAffinity.leading,
                   ),
                 ],
@@ -127,7 +153,7 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
                       applyToAll: applyToAll,
                     ),
                   ),
-                  child: const Text('Skip'),
+                  child: Text(l10n.skipButton),
                 ),
                 FilledButton.tonal(
                   onPressed: () => Navigator.of(dialogContext).pop(
@@ -136,7 +162,7 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
                       applyToAll: applyToAll,
                     ),
                   ),
-                  child: const Text('Keep Both'),
+                  child: Text(l10n.keepBothButton),
                 ),
                 FilledButton(
                   onPressed: () => Navigator.of(dialogContext).pop(
@@ -145,7 +171,7 @@ class _TransferOverlayListenerState extends State<TransferOverlayListener> {
                       applyToAll: applyToAll,
                     ),
                   ),
-                  child: const Text('Replace'),
+                  child: Text(l10n.replaceButton),
                 ),
               ],
             );
@@ -161,6 +187,7 @@ class _TransferProgressCard extends StatelessWidget {
   final VoidCallback onCancel;
 
   const _TransferProgressCard({
+    super.key,
     required this.progress,
     required this.onCancel,
   });
@@ -168,11 +195,12 @@ class _TransferProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final label = switch (progress.operationType) {
-      TransferOperationType.copy => 'Copying files',
-      TransferOperationType.move => 'Moving files',
-      TransferOperationType.compress => 'Compressing ZIP',
-      TransferOperationType.extract => 'Extracting ZIP',
+      TransferOperationType.copy => l10n.copyingFilesLabel,
+      TransferOperationType.move => l10n.movingFilesLabel,
+      TransferOperationType.compress => l10n.compressingZipLabel,
+      TransferOperationType.extract => l10n.extractingZipLabel,
     };
 
     return Material(
@@ -197,7 +225,7 @@ class _TransferProgressCard extends StatelessWidget {
                 ),
                 TextButton(
                   onPressed: onCancel,
-                  child: const Text('Cancel'),
+                  child: Text(l10n.cancelButton),
                 ),
               ],
             ),
@@ -215,8 +243,8 @@ class _TransferProgressCard extends StatelessWidget {
             if (progress.totalBytes > 0) ...[
               const SizedBox(height: AppSpacing.xxs),
               Text(
-                '${Formatters.formatBytes(progress.bytesTransferred)} / '
-                '${Formatters.formatBytes(progress.totalBytes)}',
+                '${Formatters.formatBytes(progress.bytesTransferred, unavailableLabel: l10n.unavailableLabel)} / '
+                '${Formatters.formatBytes(progress.totalBytes, unavailableLabel: l10n.unavailableLabel)}',
                 style: theme.textTheme.labelSmall,
               ),
             ],
@@ -245,10 +273,44 @@ class ClipboardActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clipboard = context.watch<TransferController>().clipboard;
-    if (clipboard == null || clipboard.isEmpty) return const SizedBox.shrink();
 
-    final verb = clipboard.operation == ClipboardOperation.cut ? 'Move' : 'Copy';
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: (clipboard == null || clipboard.isEmpty)
+          ? const SizedBox.shrink()
+          : _ClipboardContent(
+              clipboard: clipboard,
+              targetLabel: targetLabel,
+              targetIsReadOnly: targetIsReadOnly,
+              onPaste: onPaste,
+              onClear: onClear,
+            ),
+    );
+  }
+}
+
+class _ClipboardContent extends StatelessWidget {
+  final ClipboardState clipboard;
+  final String targetLabel;
+  final bool targetIsReadOnly;
+  final VoidCallback onPaste;
+  final VoidCallback onClear;
+
+  const _ClipboardContent({
+    required this.clipboard,
+    required this.targetLabel,
+    required this.targetIsReadOnly,
+    required this.onPaste,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     final count = clipboard.entries.length;
+    final statusText = clipboard.operation == ClipboardOperation.cut
+        ? context.l10n.clipboardMoveStatus(count, targetLabel)
+        : context.l10n.clipboardCopyStatus(count, targetLabel);
     final theme = Theme.of(context);
 
     return Container(
@@ -278,7 +340,7 @@ class ClipboardActionBar extends StatelessWidget {
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(
-                '$verb $count item${count == 1 ? '' : 's'} to $targetLabel',
+                statusText,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -289,12 +351,16 @@ class ClipboardActionBar extends StatelessWidget {
             ),
             TextButton(
               onPressed: onClear,
-              child: const Text('Cancel'),
+              child: Text(context.l10n.cancelButton),
             ),
             const SizedBox(width: AppSpacing.xxs),
             FilledButton(
               onPressed: targetIsReadOnly ? null : onPaste,
-              child: Text(targetIsReadOnly ? 'Read-Only' : 'Paste here'),
+              child: Text(
+                targetIsReadOnly
+                    ? context.l10n.readOnlyButton
+                    : context.l10n.pasteHereButton,
+              ),
             ),
           ],
         ),

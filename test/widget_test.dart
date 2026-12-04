@@ -138,7 +138,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.tap(find.text('Internal storage'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
     for (int i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();

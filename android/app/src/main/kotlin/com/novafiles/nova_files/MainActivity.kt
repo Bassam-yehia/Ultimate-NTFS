@@ -13,7 +13,7 @@ import com.novafiles.nova_files.media.MediaQueryHelper
 import com.novafiles.nova_files.usb.NativeStorageException
 import com.novafiles.nova_files.usb.NovaDocumentsProvider
 import com.novafiles.nova_files.usb.UsbStorageCoordinator
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -21,7 +21,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val METHOD_CHANNEL = "com.novafiles.nova_files/storage"
         private const val EVENT_CHANNEL = "com.novafiles.nova_files/storage_events"

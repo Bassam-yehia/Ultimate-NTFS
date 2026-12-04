@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/l10n/l10n_extensions.dart';
 import '../domain/file_entry.dart';
 
 @immutable
@@ -49,12 +50,14 @@ class UserStoragePreferences extends ChangeNotifier {
   static const String _showHiddenKey = 'novafiles_show_hidden_v1';
   static const String _largeFileMbKey = 'novafiles_large_file_mb_v1';
   static const String _themeModeKey = 'novafiles_theme_mode_v1';
+  static const String _localeCodeKey = 'novafiles_locale_code_v1';
 
   List<FavoriteItem> _favorites = const [];
   List<FileEntry> _recentEntries = const [];
   bool _showHiddenFiles = false;
   int _largeFileThresholdMb = 50;
   String _themeModeName = 'system';
+  String? _localeCode;
   bool _loaded = false;
 
   List<FavoriteItem> get favorites => _favorites;
@@ -63,6 +66,7 @@ class UserStoragePreferences extends ChangeNotifier {
   int get largeFileThresholdMb => _largeFileThresholdMb;
   int get largeFileThresholdBytes => _largeFileThresholdMb * 1024 * 1024;
   String get themeModeName => _themeModeName;
+  String? get localeCode => _localeCode;
   bool get isLoaded => _loaded;
 
   Future<void> load() async {
@@ -70,6 +74,11 @@ class UserStoragePreferences extends ChangeNotifier {
     _showHiddenFiles = prefs.getBool(_showHiddenKey) ?? false;
     _largeFileThresholdMb = prefs.getInt(_largeFileMbKey) ?? 50;
     _themeModeName = prefs.getString(_themeModeKey) ?? 'system';
+    final savedLocale = prefs.getString(_localeCodeKey);
+    _localeCode = (savedLocale != null &&
+            AppSupportedLocales.codes.contains(savedLocale))
+        ? savedLocale
+        : null;
 
     final favRaw = prefs.getString(_favoritesKey);
     if (favRaw != null && favRaw.isNotEmpty) {
@@ -191,5 +200,20 @@ class UserStoragePreferences extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeModeKey, modeName);
+  }
+
+  Future<void> setLocaleCode(String? code) async {
+    final normalized = (code != null && AppSupportedLocales.codes.contains(code))
+        ? code
+        : null;
+    if (_localeCode == normalized) return;
+    _localeCode = normalized;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    if (normalized == null) {
+      await prefs.remove(_localeCodeKey);
+    } else {
+      await prefs.setString(_localeCodeKey, normalized);
+    }
   }
 }

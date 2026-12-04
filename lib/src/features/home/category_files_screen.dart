@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/l10n_extensions.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/file_icon_badge.dart';
+import '../../core/widgets/motion_widgets.dart';
 import '../../core/widgets/state_views.dart';
 import '../../storage/domain/file_entry.dart';
 import '../../storage/domain/transfer_models.dart';
@@ -102,83 +106,102 @@ class _CategoryFilesScreenState extends State<CategoryFilesScreen> {
   Widget build(BuildContext context) {
     final overview = context.watch<StorageOverviewController>();
     final transfer = context.read<TransferController>();
+    final l10n = context.l10n;
+
+    final Widget bodyContent;
+    if (_loading) {
+      bodyContent = const LoadingListPlaceholder(key: ValueKey('cat_loading'));
+    } else if (_error != null) {
+      bodyContent = ErrorStateView(
+        key: const ValueKey('cat_error'),
+        message: _error!,
+        onRetry: _load,
+      );
+    } else if (_items.isEmpty) {
+      bodyContent = EmptyStateView(
+        key: const ValueKey('cat_empty'),
+        icon: Icons.folder_copy_outlined,
+        title: l10n.noItemsInCategoryTitle(widget.title),
+        message: l10n.categoryEmptyMessage,
+      );
+    } else {
+      bodyContent = AnimationLimiter(
+        key: const ValueKey('cat_list'),
+        child: ListView.builder(
+          itemCount: _items.length,
+          itemExtent: 72,
+          itemBuilder: (context, index) {
+            final entry = _items[index];
+            final vol = overview.volumeById(entry.volumeId);
+            return AppStaggeredItem.list(
+              index: index,
+              child: ListTile(
+                leading: FileIconBadge(entry: entry),
+                title: Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  entry.isDirectory
+                      ? entry.path
+                      : '${Formatters.formatBytes(entry.sizeBytes, unavailableLabel: l10n.unavailableLabel)} · '
+                          '${Formatters.formatDateTime(entry.modifiedAt, unknownLabel: l10n.unknownLabel)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: l10n.copyToAnotherDriveTooltip,
+                  icon: const Icon(Icons.content_copy_rounded),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    transfer.setClipboard(
+                      operation: ClipboardOperation.copy,
+                      sourceVolumeId: entry.volumeId,
+                      entries: [entry],
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.copiedItemReadySnack(entry.name)),
+                      ),
+                    );
+                  },
+                ),
+                onTap: () async {
+                  if (vol != null) {
+                    await showEntryDetailsSheet(
+                      context: context,
+                      volume: vol,
+                      entry: entry,
+                    );
+                  } else {
+                    await context.read<StorageRepository>().openExternal(entry);
+                  }
+                },
+              ),
+            );
+          },
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: l10n.refreshTooltip,
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _load,
           ),
         ],
       ),
-      body: _loading
-          ? const LoadingListPlaceholder()
-          : _error != null
-              ? ErrorStateView(message: _error!, onRetry: _load)
-              : _items.isEmpty
-                  ? EmptyStateView(
-                      icon: Icons.folder_copy_outlined,
-                      title: 'No items in ${widget.title}',
-                      message:
-                          'Items appear here when present in Android storage and granted permissions.',
-                    )
-                  : ListView.builder(
-                      itemCount: _items.length,
-                      itemExtent: 72,
-                      itemBuilder: (context, index) {
-                        final entry = _items[index];
-                        final vol = overview.volumeById(entry.volumeId);
-                        return ListTile(
-                          leading: FileIconBadge(entry: entry),
-                          title: Text(
-                            entry.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            entry.isDirectory
-                                ? entry.path
-                                : '${Formatters.formatBytes(entry.sizeBytes)} · ${Formatters.formatDateTime(entry.modifiedAt)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: IconButton(
-                            tooltip: 'Copy to another folder or USB',
-                            icon: const Icon(Icons.content_copy_rounded),
-                            onPressed: () {
-                              transfer.setClipboard(
-                                operation: ClipboardOperation.copy,
-                                sourceVolumeId: entry.volumeId,
-                                entries: [entry],
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Copied "${entry.name}". Open destination drive and tap Paste here.',
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                          onTap: () async {
-                            if (vol != null) {
-                              await showEntryDetailsSheet(
-                                context: context,
-                                volume: vol,
-                                entry: entry,
-                              );
-                            } else {
-                              await context
-                                  .read<StorageRepository>()
-                                  .openExternal(entry);
-                            }
-                          },
-                        );
-                      },
-                    ),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 240),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: bodyContent,
+      ),
     );
   }
 }

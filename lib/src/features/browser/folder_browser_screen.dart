@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_spacing.dart';
+import '../../core/l10n/l10n_extensions.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/file_icon_badge.dart';
+import '../../core/widgets/motion_widgets.dart';
 import '../../core/widgets/ntfs_health_sheet.dart';
 import '../../core/widgets/state_views.dart';
 import '../../storage/domain/file_entry.dart';
@@ -35,6 +41,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
   late final FolderBrowserController _controller;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showSearchBar = false;
+  Set<String> _deletingPaths = const {};
 
   @override
   void initState() {
@@ -60,6 +67,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final overview = context.watch<StorageOverviewController>();
+    final l10n = context.l10n;
     final latestVol = overview.volumeById(widget.volume.id);
     if (latestVol != null &&
         (latestVol.status != _controller.volume.status ||
@@ -102,16 +110,18 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                     _StatusWarningBanner(
                       icon: Icons.usb_off_rounded,
                       color: Theme.of(context).colorScheme.errorContainer,
-                      text:
-                          'USB drive disconnected. Return home or reconnect the drive.',
+                      text: l10n.usbDisconnectedBanner,
                     )
                   else if (browser.volume.isReadOnly)
                     _StatusWarningBanner(
                       icon: Icons.lock_outline_rounded,
                       color: Theme.of(context).colorScheme.tertiaryContainer,
                       text: browser.volume.statusMessage ??
-                          'Mounted read-only (${browser.volume.filesystemFormat}). Copy from drive works; modifications are disabled.',
-                      actionLabel: browser.volume.isNtfs ? 'Recovery' : null,
+                          l10n.mountedReadOnlyBanner(
+                            browser.volume.filesystemFormat,
+                          ),
+                      actionLabel:
+                          browser.volume.isNtfs ? l10n.recoveryAction : null,
                       onAction: browser.volume.isNtfs
                           ? () => showNtfsHealthAndRecoverySheet(
                                 context: context,
@@ -131,67 +141,83 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                   ),
                 ],
               ),
-              bottomNavigationBar: browser.isSelectionMode
-                  ? _SelectionActionBar(
-                      selected: browser.selectedEntries,
-                      isReadOnly: isReadOnly,
-                      onCopy: () => _handleClipboard(
-                        ClipboardOperation.copy,
-                        browser,
-                        transfer,
-                      ),
-                      onCut: () => _handleClipboard(
-                        ClipboardOperation.cut,
-                        browser,
-                        transfer,
-                      ),
-                      onDelete: () => _confirmDeleteSelected(context, browser),
-                      onCompress: () => _promptCompress(
-                        context,
-                        browser,
-                        transfer,
-                      ),
-                      onRename: browser.selectedCount == 1
-                          ? () => _promptRename(
-                              context,
-                              browser,
-                              browser.selectedEntries.first,
-                            )
-                          : null,
-                      onShare: () => _shareSelected(context, browser),
-                      onDetails: browser.selectedCount == 1
-                          ? () => showEntryDetailsSheet(
-                              context: context,
-                              volume: browser.volume,
-                              entry: browser.selectedEntries.first,
-                              onExtractZip: browser
-                                      .selectedEntries.first.isZipArchive
-                                  ? () => _extractArchive(
-                                        context,
-                                        browser,
-                                        transfer,
-                                        browser.selectedEntries.first,
-                                      )
-                                  : null,
-                              onFileSaved: () {
-                                browser.loadDirectory();
-                                context.read<StorageOverviewController>().refresh(silent: true);
-                              },
-                            )
-                          : null,
-                    )
-                  : (transfer.clipboard != null && !transfer.clipboard!.isEmpty)
-                      ? ClipboardActionBar(
-                          targetLabel: browser.volume.label,
-                          targetIsReadOnly: isReadOnly,
-                          onClear: transfer.clearClipboard,
-                          onPaste: () => _pasteHere(context, browser, transfer),
-                        )
-                      : null,
+              bottomNavigationBar: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: browser.isSelectionMode
+                    ? _SelectionActionBar(
+                        key: const ValueKey('browser_selection_bar'),
+                        selected: browser.selectedEntries,
+                        isReadOnly: isReadOnly,
+                        onCopy: () => _handleClipboard(
+                          ClipboardOperation.copy,
+                          browser,
+                          transfer,
+                        ),
+                        onCut: () => _handleClipboard(
+                          ClipboardOperation.cut,
+                          browser,
+                          transfer,
+                        ),
+                        onDelete: () =>
+                            _confirmDeleteSelected(context, browser),
+                        onCompress: () => _promptCompress(
+                          context,
+                          browser,
+                          transfer,
+                        ),
+                        onRename: browser.selectedCount == 1
+                            ? () => _promptRename(
+                                context,
+                                browser,
+                                browser.selectedEntries.first,
+                              )
+                            : null,
+                        onShare: () => _shareSelected(context, browser),
+                        onDetails: browser.selectedCount == 1
+                            ? () => showEntryDetailsSheet(
+                                context: context,
+                                volume: browser.volume,
+                                entry: browser.selectedEntries.first,
+                                onExtractZip: browser
+                                        .selectedEntries.first.isZipArchive
+                                    ? () => _extractArchive(
+                                          context,
+                                          browser,
+                                          transfer,
+                                          browser.selectedEntries.first,
+                                        )
+                                    : null,
+                                onFileSaved: () {
+                                  browser.loadDirectory(null, true);
+                                  context
+                                      .read<StorageOverviewController>()
+                                      .refresh(silent: true);
+                                },
+                              )
+                            : null,
+                      )
+                    : (transfer.clipboard != null && !transfer.clipboard!.isEmpty)
+                        ? ClipboardActionBar(
+                            key: const ValueKey('browser_clipboard_bar'),
+                            targetLabel: browser.volume.label,
+                            targetIsReadOnly: isReadOnly,
+                            onClear: transfer.clearClipboard,
+                            onPaste: () =>
+                                _pasteHere(context, browser, transfer),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('browser_no_bottom_bar'),
+                          ),
+              ),
               floatingActionButton: (!browser.isSelectionMode && !isReadOnly)
                   ? FloatingActionButton(
-                      onPressed: () => _showCreateMenu(context, browser),
-                      tooltip: 'New',
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _showCreateMenu(context, browser);
+                      },
+                      tooltip: l10n.newButtonTooltip,
                       child: const Icon(Icons.add_rounded),
                     )
                   : null,
@@ -208,17 +234,18 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     TransferController transfer,
     bool isReadOnly,
   ) {
+    final l10n = context.l10n;
     if (browser.isSelectionMode) {
       return AppBar(
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),
           onPressed: browser.clearSelection,
         ),
-        title: Text('${browser.selectedCount} selected'),
+        title: Text(l10n.selectedCountLabel(browser.selectedCount)),
         actions: [
           TextButton(
             onPressed: browser.selectAll,
-            child: const Text('Select all'),
+            child: Text(l10n.selectAllLabel),
           ),
         ],
       );
@@ -237,8 +264,8 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
         title: TextField(
           controller: _searchCtrl,
           autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Search in folder...',
+          decoration: InputDecoration(
+            hintText: l10n.searchInFolderHint,
             border: InputBorder.none,
           ),
           onChanged: (q) => browser.runSearch(q),
@@ -256,6 +283,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       );
     }
 
+    final formatLabel = browser.volume.isNtfs
+        ? browser.volume.localizedNtfsStatus(l10n)
+        : browser.volume.filesystemFormat;
+
     return AppBar(
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -266,7 +297,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             overflow: TextOverflow.ellipsis,
           ),
           Text(
-            '${browser.volume.isNtfs ? browser.volume.ntfsStatusLabel : browser.volume.filesystemFormat} · ${browser.visibleEntries.length} items',
+            l10n.itemsCountMeta(formatLabel, browser.visibleEntries.length),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -276,25 +307,28 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       actions: [
         if (browser.volume.isUsb && browser.volume.usbDeviceId != null)
           IconButton(
-            tooltip: 'Safely eject USB',
+            tooltip: l10n.safelyEjectUsbTooltip,
             icon: const Icon(Icons.eject_rounded),
             onPressed: () => _ejectAndClose(context, browser),
           ),
         IconButton(
-          tooltip: 'Search',
+          tooltip: l10n.searchTooltip,
           icon: const Icon(Icons.search_rounded),
           onPressed: () => setState(() => _showSearchBar = true),
         ),
         IconButton(
           tooltip: browser.viewMode == BrowserViewMode.list
-              ? 'Grid view'
-              : 'List view',
+              ? l10n.gridViewTooltip
+              : l10n.listViewTooltip,
           icon: Icon(
             browser.viewMode == BrowserViewMode.list
                 ? Icons.grid_view_rounded
                 : Icons.view_list_rounded,
           ),
-          onPressed: browser.toggleViewMode,
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            browser.toggleViewMode();
+          },
         ),
         PopupMenuButton<String>(
           onSelected: (action) => _handleMenuAction(
@@ -304,16 +338,22 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             isReadOnly,
           ),
           itemBuilder: (context) => [
-            const PopupMenuItem(value: 'sort', child: Text('Sort by...')),
-            const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
-            const PopupMenuItem(value: 'select_all', child: Text('Select all')),
+            PopupMenuItem(value: 'sort', child: Text(l10n.sortByMenu)),
+            PopupMenuItem(value: 'refresh', child: Text(l10n.refreshMenu)),
+            PopupMenuItem(
+              value: 'select_all',
+              child: Text(l10n.selectAllLabel),
+            ),
             CheckedPopupMenuItem(
               value: 'hidden',
               checked: browser.includeHidden,
-              child: const Text('Show hidden files'),
+              child: Text(l10n.showHiddenFilesTitle),
             ),
             if (browser.volume.isUsb && browser.volume.usbDeviceId != null)
-              const PopupMenuItem(value: 'eject', child: Text('Safely eject USB')),
+              PopupMenuItem(
+                value: 'eject',
+                child: Text(l10n.safelyEjectUsbMenu),
+              ),
           ],
         ),
       ],
@@ -326,88 +366,140 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     TransferController transfer,
     bool isReadOnly,
   ) {
+    final l10n = context.l10n;
+    final Widget stateChild;
+
     if (browser.isLoading || browser.isSearching) {
-      return const LoadingListPlaceholder();
-    }
-    if (browser.errorMessage != null) {
-      return ErrorStateView(
+      stateChild = browser.viewMode == BrowserViewMode.list
+          ? const LoadingListPlaceholder(key: ValueKey('browser_loading_list'))
+          : LayoutBuilder(
+              key: const ValueKey('browser_loading_grid'),
+              builder: (_, constraints) {
+                final cols = constraints.maxWidth >= 840
+                    ? 5
+                    : (constraints.maxWidth >= 600 ? 4 : 3);
+                return LoadingGridPlaceholder(crossAxisCount: cols);
+              },
+            );
+    } else if (browser.errorMessage != null) {
+      stateChild = ErrorStateView(
+        key: const ValueKey('browser_error'),
         message: browser.errorMessage!,
         onRetry: () => browser.loadDirectory(),
       );
-    }
-
-    final items = browser.visibleEntries;
-    if (items.isEmpty) {
-      return EmptyStateView(
+    } else if (browser.visibleEntries.isEmpty) {
+      stateChild = EmptyStateView(
+        key: const ValueKey('browser_empty'),
         icon: Icons.folder_open_rounded,
         title: browser.searchQuery.isNotEmpty
-            ? 'No matching files'
-            : 'This folder is empty',
+            ? l10n.noMatchingFilesTitle
+            : l10n.folderEmptyTitle,
         message: browser.searchQuery.isNotEmpty
-            ? 'Try a different keyword.'
+            ? l10n.tryDifferentKeyword
             : (isReadOnly
-                ? 'No files in this directory.'
-                : 'Tap + to create a folder or paste copied items here.'),
+                ? l10n.noFilesInDirectory
+                : l10n.emptyFolderActionHint),
         actionLabel: (!isReadOnly && browser.searchQuery.isEmpty)
-            ? 'New Folder'
+            ? l10n.newFolderButton
             : null,
         onAction: (!isReadOnly && browser.searchQuery.isEmpty)
             ? () => _promptCreateFolder(context, browser)
             : null,
       );
-    }
-
-    return RefreshIndicator(
-      onRefresh: () => browser.loadDirectory(),
-      child: browser.viewMode == BrowserViewMode.list
-          ? ListView.builder(
-              itemCount: items.length,
-              itemExtent: 72,
-              itemBuilder: (context, index) {
-                final entry = items[index];
-                return _FileListTile(
-                  entry: entry,
-                  selected: browser.isSelected(entry),
-                  selectionMode: browser.isSelectionMode,
-                  onTap: () => _onEntryTap(context, browser, transfer, entry),
-                  onLongPress: () => browser.toggleSelection(entry),
-                  onMoreTap: () => _showEntryQuickMenu(
-                    context,
-                    browser,
-                    transfer,
-                    entry,
-                    isReadOnly,
-                  ),
-                );
-              },
-            )
-          : LayoutBuilder(
-              builder: (context, constraints) {
-                final cols = constraints.maxWidth >= 840
-                    ? 5
-                    : (constraints.maxWidth >= 600 ? 4 : 3);
-                return GridView.builder(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    mainAxisSpacing: AppSpacing.sm,
-                    crossAxisSpacing: AppSpacing.sm,
-                    childAspectRatio: 0.88,
-                  ),
+    } else {
+      final items = browser.visibleEntries;
+      final animKey = ValueKey('${browser.currentPath}::${browser.viewMode.name}');
+      stateChild = RefreshIndicator(
+        key: animKey,
+        onRefresh: () => browser.loadDirectory(),
+        child: AnimationLimiter(
+          child: browser.viewMode == BrowserViewMode.list
+              ? ListView.builder(
                   itemCount: items.length,
                   itemBuilder: (context, index) {
                     final entry = items[index];
-                    return _FileGridCard(
-                      entry: entry,
-                      selected: browser.isSelected(entry),
-                      onTap: () =>
-                          _onEntryTap(context, browser, transfer, entry),
-                      onLongPress: () => browser.toggleSelection(entry),
+                    final isDeleting = _deletingPaths.contains(entry.path);
+                    return AppStaggeredItem.list(
+                      index: index,
+                      child: AppAnimatedDeleteWrapper(
+                        key: ValueKey(entry.path),
+                        isDeleting: isDeleting,
+                        child: _FileListTile(
+                          entry: entry,
+                          selected: browser.isSelected(entry),
+                          selectionMode: browser.isSelectionMode,
+                          onTap: () => _onEntryTap(
+                            context,
+                            browser,
+                            transfer,
+                            entry,
+                          ),
+                          onLongPress: () => browser.toggleSelection(entry),
+                          onMoreTap: () => _showEntryQuickMenu(
+                            context,
+                            browser,
+                            transfer,
+                            entry,
+                            isReadOnly,
+                          ),
+                        ),
+                      ),
                     );
                   },
-                );
-              },
-            ),
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cols = constraints.maxWidth >= 840
+                        ? 5
+                        : (constraints.maxWidth >= 600 ? 4 : 3);
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        mainAxisSpacing: AppSpacing.sm,
+                        crossAxisSpacing: AppSpacing.sm,
+                        childAspectRatio: 0.88,
+                      ),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        final entry = items[index];
+                        final isDeleting = _deletingPaths.contains(entry.path);
+                        return AppStaggeredItem.grid(
+                          index: index,
+                          columnCount: cols,
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 200),
+                            opacity: isDeleting ? 0.0 : 1.0,
+                            child: AnimatedScale(
+                              duration: const Duration(milliseconds: 200),
+                              scale: isDeleting ? 0.82 : 1.0,
+                              child: _FileGridCard(
+                                entry: entry,
+                                selected: browser.isSelected(entry),
+                                onTap: () => _onEntryTap(
+                                  context,
+                                  browser,
+                                  transfer,
+                                  entry,
+                                ),
+                                onLongPress: () => browser.toggleSelection(entry),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+        ),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: stateChild,
     );
   }
 
@@ -436,7 +528,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           ? () => _extractArchive(context, browser, transfer, entry)
           : null,
       onFileSaved: () {
-        browser.loadDirectory();
+        browser.loadDirectory(null, true);
         context.read<StorageOverviewController>().refresh(silent: true);
       },
     );
@@ -481,6 +573,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) {
+    final l10n = context.l10n;
     return showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) {
@@ -488,10 +581,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const ListTile(
+              ListTile(
                 title: Text(
-                  'Sort files by',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                  l10n.sortFilesByTitle,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
               RadioGroup<SortField>(
@@ -509,10 +602,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                       RadioListTile<SortField>(
                         value: field,
                         title: Text(switch (field) {
-                          SortField.name => 'Name',
-                          SortField.size => 'Size',
-                          SortField.dateModified => 'Date modified',
-                          SortField.type => 'Type',
+                          SortField.name => l10n.sortFieldName,
+                          SortField.size => l10n.sortFieldSize,
+                          SortField.dateModified => l10n.sortFieldDateModified,
+                          SortField.type => l10n.sortFieldType,
                         }),
                       ),
                   ],
@@ -520,7 +613,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
               ),
               const Divider(height: 1),
               SwitchListTile.adaptive(
-                title: const Text('Ascending order'),
+                title: Text(l10n.ascendingOrderTitle),
                 value: browser.sortOrder == SortOrder.ascending,
                 onChanged: (asc) {
                   browser.setSort(
@@ -541,6 +634,8 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     FolderBrowserController browser,
     TransferController transfer,
   ) {
+    HapticFeedback.selectionClick();
+    final l10n = context.l10n;
     transfer.setClipboard(
       operation: op,
       sourceVolumeId: browser.volume.id,
@@ -551,8 +646,8 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
       SnackBar(
         content: Text(
           op == ClipboardOperation.cut
-              ? 'Ready to move. Navigate to destination and tap Paste here.'
-              : 'Copied. Navigate to destination and tap Paste here.',
+              ? l10n.copiedToClipboardMoveSnack
+              : l10n.copiedToClipboardCopySnack,
         ),
       ),
     );
@@ -565,13 +660,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
   ) async {
     final clip = transfer.clipboard;
     if (clip == null) return;
+    final l10n = context.l10n;
     final overview = context.read<StorageOverviewController>();
     final srcVol = overview.volumeById(clip.sourceVolumeId);
     if (srcVol == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Source drive is no longer connected.'),
-        ),
+        SnackBar(content: Text(l10n.sourceDriveDisconnectedSnack)),
       );
       return;
     }
@@ -583,11 +677,13 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     );
     if (!context.mounted) return;
     if (result != null) {
-      await browser.loadDirectory();
-      await overview.refresh();
+      await browser.loadDirectory(null, true);
+      await overview.refresh(silent: true);
     }
     if (context.mounted) {
-      final msg = transfer.errorMessage ?? transfer.statusMessage;
+      final msg = transfer.errorMessage ??
+          transfer.statusFeedback?.localize(l10n) ??
+          transfer.statusMessage;
       if (msg != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
@@ -598,6 +694,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) async {
+    final l10n = context.l10n;
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -606,7 +703,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.create_new_folder_rounded),
-              title: const Text('New folder'),
+              title: Text(l10n.newFolderMenu),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _promptCreateFolder(context, browser);
@@ -614,7 +711,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.note_add_rounded),
-              title: const Text('New empty file'),
+              title: Text(l10n.newEmptyFileMenu),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _promptCreateFile(context, browser);
@@ -630,11 +727,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) async {
+    final l10n = context.l10n;
     final name = await _promptTextDialog(
       context,
-      title: 'Create folder',
-      hint: 'Folder name',
-      confirmLabel: 'Create',
+      title: l10n.createFolderTitle,
+      hint: l10n.folderNameHint,
+      confirmLabel: l10n.createButton,
     );
     if (name == null || name.isEmpty || !context.mounted) return;
     try {
@@ -652,11 +750,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) async {
+    final l10n = context.l10n;
     final name = await _promptTextDialog(
       context,
-      title: 'Create file',
-      hint: 'notes.txt',
-      confirmLabel: 'Create',
+      title: l10n.createFileTitle,
+      hint: l10n.fileNameHint,
+      confirmLabel: l10n.createButton,
     );
     if (name == null || name.isEmpty || !context.mounted) return;
     try {
@@ -675,11 +774,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     FolderBrowserController browser,
     FileEntry entry,
   ) async {
+    final l10n = context.l10n;
     final newName = await _promptTextDialog(
       context,
-      title: 'Rename',
+      title: l10n.renameTitle,
       initialValue: entry.name,
-      confirmLabel: 'Rename',
+      confirmLabel: l10n.renameTitle,
     );
     if (newName == null ||
         newName.isEmpty ||
@@ -702,18 +802,17 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) async {
+    final l10n = context.l10n;
     final count = browser.selectedCount;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete permanently?'),
-        content: Text(
-          'Permanently delete $count selected item${count == 1 ? '' : 's'}? This cannot be undone.',
-        ),
+        title: Text(l10n.deletePermanentlyTitle),
+        content: Text(l10n.deletePermanentlyMessage(count)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancelButton),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -721,12 +820,23 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
+            child: Text(l10n.deleteButton),
           ),
         ],
       ),
     );
     if (confirmed != true || !context.mounted) return;
+
+    final targets = browser.selectedEntries.map((e) => e.path).toSet();
+    unawaited(HapticFeedback.mediumImpact());
+    setState(() => _deletingPaths = targets);
+
+    // Let the collapse/fade delete animation play when animations are enabled.
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      await Future<void>.delayed(const Duration(milliseconds: 190));
+    }
+    if (!context.mounted) return;
+
     try {
       await browser.deleteSelected();
       if (context.mounted) {
@@ -738,6 +848,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           SnackBar(content: Text(e.toString())),
         );
       }
+    } finally {
+      if (mounted && _deletingPaths.isNotEmpty) {
+        setState(() => _deletingPaths = const {});
+      }
     }
   }
 
@@ -746,14 +860,15 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     FolderBrowserController browser,
     TransferController transfer,
   ) async {
+    final l10n = context.l10n;
     final defaultName = browser.selectedCount == 1
         ? '${browser.selectedEntries.first.name}.zip'
         : 'archive.zip';
     final name = await _promptTextDialog(
       context,
-      title: 'Compress to ZIP',
+      title: l10n.compressToZipTitle,
       initialValue: defaultName,
-      confirmLabel: 'Compress',
+      confirmLabel: l10n.compressButton,
     );
     if (name == null || name.isEmpty || !context.mounted) return;
     final created = await transfer.compressToZip(
@@ -766,10 +881,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     if (!context.mounted) return;
     browser.clearSelection();
     if (created != null) {
-      await browser.loadDirectory();
+      await browser.loadDirectory(null, true);
     }
     if (context.mounted) {
-      final msg = transfer.errorMessage ?? transfer.statusMessage;
+      final msg = transfer.errorMessage ??
+          transfer.statusFeedback?.localize(l10n) ??
+          transfer.statusMessage;
       if (msg != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
@@ -782,6 +899,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     TransferController transfer,
     FileEntry zipEntry,
   ) async {
+    final l10n = context.l10n;
     final result = await transfer.extractZip(
       sourceVolume: browser.volume,
       zipEntry: zipEntry,
@@ -790,10 +908,12 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     );
     if (!context.mounted) return;
     if (result != null) {
-      await browser.loadDirectory();
+      await browser.loadDirectory(null, true);
     }
     if (context.mounted) {
-      final msg = transfer.errorMessage ?? transfer.statusMessage;
+      final msg = transfer.errorMessage ??
+          transfer.statusFeedback?.localize(l10n) ??
+          transfer.statusMessage;
       if (msg != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
@@ -804,10 +924,11 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     BuildContext context,
     FolderBrowserController browser,
   ) async {
+    final l10n = context.l10n;
     final files = browser.selectedEntries.where((e) => !e.isDirectory).toList();
     if (files.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select one or more files to share.')),
+        SnackBar(content: Text(l10n.selectFilesToShareSnack)),
       );
       return;
     }
@@ -830,6 +951,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     FileEntry entry,
     bool isReadOnly,
   ) {
+    final l10n = context.l10n;
     return showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -838,17 +960,24 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
           children: [
             ListTile(
               leading: FileIconBadge(entry: entry, size: 36),
-              title: Text(entry.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(
+                entry.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(
                 entry.isDirectory
-                    ? 'Folder'
-                    : Formatters.formatBytes(entry.sizeBytes),
+                    ? l10n.folderLabel
+                    : Formatters.formatBytes(
+                        entry.sizeBytes,
+                        unavailableLabel: l10n.unavailableLabel,
+                      ),
               ),
             ),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('Properties & Preview'),
+              title: Text(l10n.propertiesPreviewMenu),
               onTap: () {
                 Navigator.of(ctx).pop();
                 showEntryDetailsSheet(
@@ -859,8 +988,10 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
                       ? () => _extractArchive(context, browser, transfer, entry)
                       : null,
                   onFileSaved: () {
-                    browser.loadDirectory();
-                    context.read<StorageOverviewController>().refresh(silent: true);
+                    browser.loadDirectory(null, true);
+                    context
+                        .read<StorageOverviewController>()
+                        .refresh(silent: true);
                   },
                 );
               },
@@ -868,7 +999,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             if (!isReadOnly)
               ListTile(
                 leading: const Icon(Icons.drive_file_rename_outline_rounded),
-                title: const Text('Rename'),
+                title: Text(l10n.renameTitle),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   _promptRename(context, browser, entry);
@@ -877,7 +1008,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
             if (!isReadOnly)
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded),
-                title: const Text('Delete'),
+                title: Text(l10n.deleteButton),
                 onTap: () async {
                   Navigator.of(ctx).pop();
                   browser.toggleSelection(entry);
@@ -897,6 +1028,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
     String initialValue = '',
     required String confirmLabel,
   }) {
+    final l10n = context.l10n;
     final ctrl = TextEditingController(text: initialValue);
     return showDialog<String>(
       context: context,
@@ -911,7 +1043,7 @@ class _FolderBrowserScreenState extends State<FolderBrowserScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancelButton),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
@@ -973,13 +1105,17 @@ class _BreadcrumbBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isRtl = context.isRtl;
     return SizedBox(
       height: 48,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         itemCount: crumbs.length,
-        separatorBuilder: (_, _) => const Icon(Icons.chevron_right_rounded, size: 18),
+        separatorBuilder: (_, _) => Transform.flip(
+          flipX: isRtl,
+          child: const Icon(Icons.chevron_right_rounded, size: 18),
+        ),
         itemBuilder: (context, idx) {
           final crumb = crumbs[idx];
           final isLast = idx == crumbs.length - 1;
@@ -1030,11 +1166,16 @@ class _FileListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return ListTile(
+      minTileHeight: 72,
       selected: selected,
       selectedTileColor: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
       onTap: onTap,
-      onLongPress: onLongPress,
+      onLongPress: () {
+        HapticFeedback.selectionClick();
+        onLongPress();
+      },
       leading: selectionMode
           ? Checkbox(value: selected, onChanged: (_) => onLongPress())
           : FileIconBadge(entry: entry),
@@ -1046,8 +1187,12 @@ class _FileListTile extends StatelessWidget {
       ),
       subtitle: Text(
         entry.isDirectory
-            ? Formatters.formatDateTime(entry.modifiedAt)
-            : '${Formatters.formatBytes(entry.sizeBytes)} · ${Formatters.formatDateTime(entry.modifiedAt)}',
+            ? Formatters.formatDateTime(
+                entry.modifiedAt,
+                unknownLabel: l10n.unknownLabel,
+              )
+            : '${Formatters.formatBytes(entry.sizeBytes, unavailableLabel: l10n.unavailableLabel)} · '
+                '${Formatters.formatDateTime(entry.modifiedAt, unknownLabel: l10n.unknownLabel)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.bodySmall?.copyWith(
@@ -1059,7 +1204,7 @@ class _FileListTile extends StatelessWidget {
           : IconButton(
               icon: const Icon(Icons.more_vert_rounded),
               onPressed: onMoreTap,
-              tooltip: 'More actions',
+              tooltip: l10n.moreActionsTooltip,
             ),
     );
   }
@@ -1081,14 +1226,18 @@ class _FileGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Card(
       color: selected
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.55)
           : null,
-      child: InkWell(
+      child: AppTapScale(
         borderRadius: BorderRadius.circular(20),
         onTap: onTap,
-        onLongPress: onLongPress,
+        onLongPress: () {
+          HapticFeedback.selectionClick();
+          onLongPress();
+        },
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.sm),
           child: Column(
@@ -1108,7 +1257,10 @@ class _FileGridCard extends StatelessWidget {
               if (!entry.isDirectory) ...[
                 const SizedBox(height: 2),
                 Text(
-                  Formatters.formatBytes(entry.sizeBytes),
+                  Formatters.formatBytes(
+                    entry.sizeBytes,
+                    unavailableLabel: l10n.unavailableLabel,
+                  ),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1134,6 +1286,7 @@ class _SelectionActionBar extends StatelessWidget {
   final VoidCallback? onDetails;
 
   const _SelectionActionBar({
+    super.key,
     required this.selected,
     required this.isReadOnly,
     required this.onCopy,
@@ -1148,6 +1301,7 @@ class _SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
@@ -1163,18 +1317,46 @@ class _SelectionActionBar extends StatelessWidget {
           ),
           child: Row(
             children: [
-              _BarButton(icon: Icons.content_copy_rounded, label: 'Copy', onTap: onCopy),
+              _BarButton(
+                icon: Icons.content_copy_rounded,
+                label: l10n.copyAction,
+                onTap: onCopy,
+              ),
               if (!isReadOnly)
-                _BarButton(icon: Icons.content_cut_rounded, label: 'Move', onTap: onCut),
+                _BarButton(
+                  icon: Icons.content_cut_rounded,
+                  label: l10n.moveAction,
+                  onTap: onCut,
+                ),
               if (!isReadOnly)
-                _BarButton(icon: Icons.delete_outline_rounded, label: 'Delete', onTap: onDelete),
+                _BarButton(
+                  icon: Icons.delete_outline_rounded,
+                  label: l10n.deleteButton,
+                  onTap: onDelete,
+                ),
               if (!isReadOnly)
-                _BarButton(icon: Icons.archive_outlined, label: 'Zip', onTap: onCompress),
+                _BarButton(
+                  icon: Icons.archive_outlined,
+                  label: l10n.zipAction,
+                  onTap: onCompress,
+                ),
               if (!isReadOnly && onRename != null)
-                _BarButton(icon: Icons.edit_outlined, label: 'Rename', onTap: onRename!),
-              _BarButton(icon: Icons.share_outlined, label: 'Share', onTap: onShare),
+                _BarButton(
+                  icon: Icons.edit_outlined,
+                  label: l10n.renameTitle,
+                  onTap: onRename!,
+                ),
+              _BarButton(
+                icon: Icons.share_outlined,
+                label: l10n.shareAction,
+                onTap: onShare,
+              ),
               if (onDetails != null)
-                _BarButton(icon: Icons.info_outline_rounded, label: 'Details', onTap: onDetails!),
+                _BarButton(
+                  icon: Icons.info_outline_rounded,
+                  label: l10n.detailsAction,
+                  onTap: onDetails!,
+                ),
             ],
           ),
         ),
@@ -1196,7 +1378,7 @@ class _BarButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return AppTapScale(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: ConstrainedBox(

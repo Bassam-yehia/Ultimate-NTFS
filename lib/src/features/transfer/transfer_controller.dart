@@ -9,6 +9,21 @@ import '../../storage/domain/transfer_models.dart';
 import '../../storage/services/archive_service.dart';
 import '../../storage/services/file_transfer_service.dart';
 
+enum TransferStatusKind { moved, copied, created, extracted }
+
+@immutable
+class TransferStatusFeedback {
+  final TransferStatusKind kind;
+  final int count;
+  final String? itemName;
+
+  const TransferStatusFeedback({
+    required this.kind,
+    this.count = 0,
+    this.itemName,
+  });
+}
+
 /// Coordinates clipboard state (copy/cut), active transfers, cancellations, and conflict prompts.
 class TransferController extends ChangeNotifier {
   final FileTransferService _transferService;
@@ -19,6 +34,7 @@ class TransferController extends ChangeNotifier {
   CancellationToken? _activeCancelToken;
   int _activeEditSaves = 0;
   String? _statusMessage;
+  TransferStatusFeedback? _statusFeedback;
   String? _errorMessage;
 
   ConflictPromptRequest? _pendingConflict;
@@ -44,6 +60,7 @@ class TransferController extends ChangeNotifier {
     notifyListeners();
   }
   String? get statusMessage => _statusMessage;
+  TransferStatusFeedback? get statusFeedback => _statusFeedback;
   String? get errorMessage => _errorMessage;
   ConflictPromptRequest? get pendingConflict => _pendingConflict;
 
@@ -67,6 +84,7 @@ class TransferController extends ChangeNotifier {
 
   void clearFeedback() {
     _statusMessage = null;
+    _statusFeedback = null;
     _errorMessage = null;
     notifyListeners();
   }
@@ -106,6 +124,7 @@ class TransferController extends ChangeNotifier {
     _activeCancelToken = token;
     _errorMessage = null;
     _statusMessage = null;
+    _statusFeedback = null;
     _activeProgress = TransferProgress(
       operationType: current.operation == ClipboardOperation.cut
           ? TransferOperationType.move
@@ -147,6 +166,12 @@ class TransferController extends ChangeNotifier {
       _statusMessage = current.operation == ClipboardOperation.cut
           ? 'Moved ${result.succeededCount} item(s).'
           : 'Copied ${result.succeededCount} item(s).';
+      _statusFeedback = TransferStatusFeedback(
+        kind: current.operation == ClipboardOperation.cut
+            ? TransferStatusKind.moved
+            : TransferStatusKind.copied,
+        count: result.succeededCount,
+      );
       return result;
     } on StorageException catch (e) {
       _errorMessage = e.message;
@@ -172,6 +197,7 @@ class TransferController extends ChangeNotifier {
     _activeCancelToken = token;
     _errorMessage = null;
     _statusMessage = null;
+    _statusFeedback = null;
     _activeProgress = TransferProgress(
       operationType: TransferOperationType.compress,
       currentItemName: archiveName,
@@ -193,6 +219,10 @@ class TransferController extends ChangeNotifier {
         onProgress: _handleProgress,
       );
       _statusMessage = 'Created ${created.name}.';
+      _statusFeedback = TransferStatusFeedback(
+        kind: TransferStatusKind.created,
+        itemName: created.name,
+      );
       return created;
     } on StorageException catch (e) {
       _errorMessage = e.message;
@@ -218,6 +248,7 @@ class TransferController extends ChangeNotifier {
     _activeCancelToken = token;
     _errorMessage = null;
     _statusMessage = null;
+    _statusFeedback = null;
     _activeProgress = TransferProgress(
       operationType: TransferOperationType.extract,
       currentItemName: zipEntry.name,
@@ -239,6 +270,10 @@ class TransferController extends ChangeNotifier {
         onProgress: _handleProgress,
       );
       _statusMessage = 'Extracted ${result.succeededCount} file(s).';
+      _statusFeedback = TransferStatusFeedback(
+        kind: TransferStatusKind.extracted,
+        count: result.succeededCount,
+      );
       return result;
     } on StorageException catch (e) {
       _errorMessage = e.message;

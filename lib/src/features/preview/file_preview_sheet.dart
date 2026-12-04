@@ -1,10 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_spacing.dart';
+import '../../core/l10n/l10n_extensions.dart';
 import '../../core/utils/formatters.dart';
 import '../../storage/domain/file_entry.dart';
 import '../../storage/domain/storage_volume.dart';
@@ -139,6 +141,8 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
         modifiedAt: DateTime.now(),
       );
       if (!mounted) return;
+      final l10n = context.l10n;
+      unawaited(HapticFeedback.lightImpact());
       setState(() {
         _currentEntry = updated;
         _textPreview = _editCtrl.text;
@@ -148,14 +152,22 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Saved ${_currentEntry.name} (${Formatters.formatBytes(updated.sizeBytes)}) to ${widget.volume.filesystemFormat}.',
+            l10n.savedFileToDriveSnack(
+              _currentEntry.name,
+              Formatters.formatBytes(
+                updated.sizeBytes,
+                unavailableLabel: l10n.unavailableLabel,
+              ),
+              widget.volume.filesystemFormat,
+            ),
           ),
         ),
       );
     } catch (e) {
       if (mounted) {
+        final l10n = context.l10n;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Save failed: $e')),
+          SnackBar(content: Text(l10n.saveFailedSnack(e.toString()))),
         );
       }
     } finally {
@@ -176,8 +188,9 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
       if (mounted) setState(() => _calculatedFolderBytes = bytes);
     } catch (e) {
       if (mounted) {
+        final l10n = context.l10n;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not calculate size: $e')),
+          SnackBar(content: Text(l10n.couldNotCalculateSizeSnack(e.toString()))),
         );
       }
     } finally {
@@ -188,6 +201,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final favService = context.watch<UserStoragePreferences>();
     final isFav = favService.isFavorite(widget.volume.id, _currentEntry.path);
     final repo = context.read<StorageRepository>();
@@ -223,126 +237,177 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                   ),
                 ),
                 IconButton(
-                  tooltip: isFav ? 'Remove from Favorites' : 'Add to Favorites',
+                  tooltip: isFav
+                      ? l10n.removeFromFavoritesTooltip
+                      : l10n.addToFavoritesTooltip,
                   icon: Icon(
                     isFav ? Icons.star_rounded : Icons.star_outline_rounded,
                     color: isFav ? Colors.amber : null,
                   ),
-                  onPressed: () => favService.toggleFavorite(_currentEntry),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    favService.toggleFavorite(_currentEntry);
+                  },
                 ),
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
-            if (_loadingPreview)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-                child: Center(child: CircularProgressIndicator.adaptive()),
-              )
-            else if (_imageBytes != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.memory(
-                  _imageBytes!,
-                  height: 220,
-                  fit: BoxFit.contain,
-                  cacheWidth: 900,
-                ),
-              )
-            else if (_isEditing) ...[
-              TextField(
-                controller: _editCtrl,
-                maxLines: 10,
-                minLines: 6,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                ),
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  labelText: 'Edit file contents',
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _isSaving
-                        ? null
-                        : () {
-                            setState(() {
-                              _editCtrl.text = _textPreview ?? '';
-                              _isEditing = false;
-                            });
-                          },
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  FilledButton.icon(
-                    onPressed: _isSaving ? null : _saveEditedText,
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.save_rounded),
-                    label: Text(_isSaving ? 'Saving...' : 'Save to Drive'),
-                  ),
-                ],
-              ),
-            ]
-            else if (_textPreview != null)
-              Container(
-                constraints: const BoxConstraints(maxHeight: 220),
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    _textPreview!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-              )
-            else if (_previewError != null)
-              Text(
-                'Preview unavailable: $_previewError',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: _loadingPreview
+                  ? const Padding(
+                      key: ValueKey('preview_loading'),
+                      padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                      child: Center(child: CircularProgressIndicator.adaptive()),
+                    )
+                  : _imageBytes != null
+                      ? ClipRRect(
+                          key: const ValueKey('preview_image'),
+                          borderRadius: BorderRadius.circular(16),
+                          child: Image.memory(
+                            _imageBytes!,
+                            height: 220,
+                            fit: BoxFit.contain,
+                            cacheWidth: 900,
+                          ),
+                        )
+                      : _isEditing
+                          ? Column(
+                              key: const ValueKey('preview_editor'),
+                              children: [
+                                TextField(
+                                  controller: _editCtrl,
+                                  maxLines: 10,
+                                  minLines: 6,
+                                  textDirection: TextDirection.ltr,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontFamily: 'monospace',
+                                  ),
+                                  decoration: InputDecoration(
+                                    border: const OutlineInputBorder(),
+                                    labelText: l10n.editFileContentsLabel,
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.xs),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    TextButton(
+                                      onPressed: _isSaving
+                                          ? null
+                                          : () {
+                                              setState(() {
+                                                _editCtrl.text =
+                                                    _textPreview ?? '';
+                                                _isEditing = false;
+                                              });
+                                            },
+                                      child: Text(l10n.cancelButton),
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    FilledButton.icon(
+                                      onPressed:
+                                          _isSaving ? null : _saveEditedText,
+                                      icon: _isSaving
+                                          ? const SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(Icons.save_rounded),
+                                      label: Text(
+                                        _isSaving
+                                            ? l10n.savingLabel
+                                            : l10n.saveToDriveLabel,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            )
+                          : _textPreview != null
+                              ? Container(
+                                  key: const ValueKey('preview_text'),
+                                  constraints:
+                                      const BoxConstraints(maxHeight: 220),
+                                  padding: const EdgeInsets.all(AppSpacing.sm),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        theme.colorScheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: SingleChildScrollView(
+                                    child: SelectableText(
+                                      _textPreview!,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : _previewError != null
+                                  ? Text(
+                                      l10n.previewUnavailable(_previewError!),
+                                      key: const ValueKey('preview_error'),
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.error,
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+            ),
             const SizedBox(height: AppSpacing.md),
-            _MetadataRow(label: 'Storage', value: '${widget.volume.label} (${widget.volume.filesystemFormat})'),
-            _MetadataRow(label: 'Path', value: _currentEntry.path),
             _MetadataRow(
-              label: 'Type',
-              value: _currentEntry.isDirectory
-                  ? 'Folder'
-                  : (_currentEntry.extension.isEmpty
-                      ? 'File'
-                      : '${_currentEntry.extension.toUpperCase()} file'),
+              label: l10n.metadataStorageLabel,
+              value: '${widget.volume.label} (${widget.volume.filesystemFormat})',
             ),
             _MetadataRow(
-              label: 'Size',
+              label: l10n.metadataPathLabel,
+              value: _currentEntry.path,
+            ),
+            _MetadataRow(
+              label: l10n.metadataTypeLabel,
+              value: _currentEntry.isDirectory
+                  ? l10n.folderLabel
+                  : (_currentEntry.extension.isEmpty
+                      ? l10n.metadataGenericFileType
+                      : l10n.metadataExtFileType(
+                          _currentEntry.extension.toUpperCase(),
+                        )),
+            ),
+            _MetadataRow(
+              label: l10n.metadataSizeLabel,
               value: _currentEntry.isDirectory
                   ? (_calculatedFolderBytes != null
-                      ? '${Formatters.formatBytes(_calculatedFolderBytes)} ($_calculatedFolderBytes bytes)'
-                      : 'Tap Calculate below')
-                  : '${Formatters.formatBytes(_currentEntry.sizeBytes)} (${_currentEntry.sizeBytes} bytes)',
+                      ? l10n.metadataSizeBytes(
+                          Formatters.formatBytes(
+                            _calculatedFolderBytes,
+                            unavailableLabel: l10n.unavailableLabel,
+                          ),
+                          _calculatedFolderBytes!,
+                        )
+                      : l10n.metadataTapCalculate)
+                  : l10n.metadataSizeBytes(
+                      Formatters.formatBytes(
+                        _currentEntry.sizeBytes,
+                        unavailableLabel: l10n.unavailableLabel,
+                      ),
+                      _currentEntry.sizeBytes,
+                    ),
             ),
             _MetadataRow(
-              label: 'Modified',
-              value: Formatters.formatDateTime(_currentEntry.modifiedAt),
+              label: l10n.metadataModifiedLabel,
+              value: Formatters.formatDateTime(
+                _currentEntry.modifiedAt,
+                unknownLabel: l10n.unknownLabel,
+              ),
             ),
             _MetadataRow(
-              label: 'Access',
+              label: l10n.metadataAccessLabel,
               value: widget.volume.isReadOnly || _currentEntry.isReadOnly
-                  ? 'Read-only'
-                  : 'Read / Write',
+                  ? l10n.metadataAccessReadOnly
+                  : l10n.metadataAccessReadWrite,
             ),
             const SizedBox(height: AppSpacing.md),
             Wrap(
@@ -353,14 +418,16 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                   FilledButton.icon(
                     onPressed: () => setState(() => _isEditing = true),
                     icon: const Icon(Icons.edit_rounded),
-                    label: const Text('Edit File'),
+                    label: Text(l10n.editFileButton),
                   ),
                 if (_currentEntry.isDirectory)
                   FilledButton.tonalIcon(
                     onPressed: _calculatingSize ? null : _calculateFolderSize,
                     icon: const Icon(Icons.calculate_outlined),
                     label: Text(
-                      _calculatingSize ? 'Calculating...' : 'Calculate Size',
+                      _calculatingSize
+                          ? l10n.calculatingLabel
+                          : l10n.calculateSizeButton,
                     ),
                   ),
                 if (!_currentEntry.isDirectory)
@@ -371,7 +438,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                       await repo.openExternal(_currentEntry);
                     },
                     icon: const Icon(Icons.open_in_new_rounded),
-                    label: const Text('Open With'),
+                    label: Text(l10n.openWithButton),
                   ),
                 if (!_currentEntry.isDirectory)
                   FilledButton.tonalIcon(
@@ -380,7 +447,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                       await repo.shareEntries([_currentEntry]);
                     },
                     icon: const Icon(Icons.share_rounded),
-                    label: const Text('Share'),
+                    label: Text(l10n.shareAction),
                   ),
                 if (_currentEntry.isZipArchive && widget.onExtractZip != null)
                   FilledButton.tonalIcon(
@@ -389,7 +456,7 @@ class _EntryDetailsSheetState extends State<_EntryDetailsSheet> {
                       widget.onExtractZip!();
                     },
                     icon: const Icon(Icons.unarchive_rounded),
-                    label: const Text('Extract ZIP'),
+                    label: Text(l10n.extractZipButton),
                   ),
               ],
             ),

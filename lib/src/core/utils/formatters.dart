@@ -2,8 +2,8 @@
 abstract final class Formatters {
   static const List<String> _units = ['B', 'KB', 'MB', 'GB', 'TB'];
 
-  static String formatBytes(int? bytes) {
-    if (bytes == null || bytes < 0) return 'Unavailable';
+  static String formatBytes(int? bytes, {String unavailableLabel = 'Unavailable'}) {
+    if (bytes == null || bytes < 0) return unavailableLabel;
     if (bytes < 1024) return '$bytes B';
     double value = bytes.toDouble();
     int unitIndex = 0;
@@ -15,8 +15,8 @@ abstract final class Formatters {
     return '${value.toStringAsFixed(decimals)} ${_units[unitIndex]}';
   }
 
-  static String formatDateTime(DateTime? dt) {
-    if (dt == null) return 'Unknown';
+  static String formatDateTime(DateTime? dt, {String unknownLabel = 'Unknown'}) {
+    if (dt == null) return unknownLabel;
     final local = dt.toLocal();
     final y = local.year.toString().padLeft(4, '0');
     final m = local.month.toString().padLeft(2, '0');

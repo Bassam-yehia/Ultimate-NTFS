@@ -114,11 +114,13 @@ class StorageOverviewController extends ChangeNotifier {
   }
 
   Future<void> requestAllFilesAccess() async {
+    _repository.onSystemPromptLaunched?.call();
     await _repository.bridge.requestManageAllFilesPermission();
     await refresh();
   }
 
   Future<void> requestMediaPermissions() async {
+    _repository.onSystemPromptLaunched?.call();
     await _repository.bridge.requestMediaPermissions();
     await refresh();
   }

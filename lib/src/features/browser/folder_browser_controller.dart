@@ -80,14 +80,17 @@ class FolderBrowserController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadDirectory([String? path]) async {
+  Future<void> loadDirectory([String? path, bool silent = false]) async {
+    final changingPath = path != null && path != _currentPath;
     if (path != null) {
       _currentPath = path;
       _selectedPaths.clear();
       _searchQuery = '';
       _searchResults = const [];
     }
-    _isLoading = true;
+    if (!silent || changingPath || _entries.isEmpty) {
+      _isLoading = true;
+    }
     _errorMessage = null;
     notifyListeners();
 
@@ -217,18 +220,18 @@ class FolderBrowserController extends ChangeNotifier {
 
   Future<void> createFolder(String name) async {
     await _repository.createDirectory(_volume, _currentPath, name);
-    await loadDirectory();
+    await loadDirectory(null, true);
   }
 
   Future<void> createFile(String name) async {
     await _repository.createFile(_volume, _currentPath, name);
-    await loadDirectory();
+    await loadDirectory(null, true);
   }
 
   Future<void> renameEntry(FileEntry entry, String newName) async {
     await _repository.rename(_volume, entry.path, newName);
     _selectedPaths.remove(entry.path);
-    await loadDirectory();
+    await loadDirectory(null, true);
   }
 
   Future<void> deleteSelected() async {
@@ -237,13 +240,13 @@ class FolderBrowserController extends ChangeNotifier {
       await _repository.delete(_volume, entry.path, recursive: true);
     }
     _selectedPaths.clear();
-    await loadDirectory();
+    await loadDirectory(null, true);
   }
 
   Future<void> deleteSingle(FileEntry entry) async {
     await _repository.delete(_volume, entry.path, recursive: true);
     _selectedPaths.remove(entry.path);
-    await loadDirectory();
+    await loadDirectory(null, true);
   }
 
   Future<int> calculateFolderSize(FileEntry entry) {

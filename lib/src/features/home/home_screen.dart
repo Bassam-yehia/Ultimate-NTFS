@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_spacing.dart';
 import '../../core/errors/storage_exception.dart';
+import '../../core/l10n/l10n_extensions.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/motion_widgets.dart';
 import '../../core/widgets/ntfs_health_sheet.dart';
+import '../../core/widgets/state_views.dart';
 import '../../storage/data/native_storage_bridge.dart';
 import '../../storage/domain/file_entry.dart';
 import '../../storage/domain/storage_volume.dart';
@@ -52,6 +56,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final overview = context.watch<StorageOverviewController>();
     final prefs = context.watch<UserStoragePreferences>();
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
       body: RefreshIndicator(
@@ -59,15 +64,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: CustomScrollView(
           slivers: [
             SliverAppBar.large(
-              title: const Text('Ultimate NTFS'),
+              title: Text(l10n.appTitle),
               actions: [
                 IconButton(
-                  tooltip: 'Refresh storage',
+                  tooltip: l10n.refreshStorageTooltip,
                   icon: const Icon(Icons.refresh_rounded),
                   onPressed: overview.refresh,
                 ),
                 IconButton(
-                  tooltip: 'Settings & Diagnostics',
+                  tooltip: l10n.settingsDiagnosticsTooltip,
                   icon: const Icon(Icons.settings_outlined),
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -100,11 +105,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ],
                   _SectionHeader(
-                    title: 'Storage',
+                    title: l10n.storageSectionTitle,
                     trailing: TextButton.icon(
                       onPressed: overview.linkSafDirectory,
                       icon: const Icon(Icons.add_link_rounded, size: 18),
-                      label: const Text('Link folder'),
+                      label: Text(l10n.linkFolderLabel),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
@@ -133,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
-                  const _SectionHeader(title: 'Categories'),
+                  _SectionHeader(title: l10n.categoriesSectionTitle),
                   const SizedBox(height: AppSpacing.xs),
                   _CategoriesGrid(
                     onTapCategory: (label, cat) => Navigator.of(context).push(
@@ -146,7 +151,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
-                  const _SectionHeader(title: 'Quick access'),
+                  _SectionHeader(title: l10n.quickAccessSectionTitle),
                   const SizedBox(height: AppSpacing.xs),
                   _QuickAccessCard(
                     favoritesCount: prefs.favorites.length,
@@ -154,16 +159,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     largeThresholdMb: prefs.largeFileThresholdMb,
                     onOpenRecent: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => const CategoryFilesScreen(
-                          title: 'Recent files',
+                        builder: (_) => CategoryFilesScreen(
+                          title: l10n.recentFilesTitle,
                           category: FileCategory.recent,
                         ),
                       ),
                     ),
                     onOpenFavorites: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => const CategoryFilesScreen(
-                          title: 'Favorites',
+                        builder: (_) => CategoryFilesScreen(
+                          title: l10n.favoritesTitle,
                           category: FileCategory.recent,
                           mode: CategoryQueryMode.favorites,
                         ),
@@ -171,8 +176,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     onOpenLargeFiles: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => const CategoryFilesScreen(
-                          title: 'Large files',
+                        builder: (_) => CategoryFilesScreen(
+                          title: l10n.largeFilesTitle,
                           category: FileCategory.recent,
                           mode: CategoryQueryMode.largeFiles,
                         ),
@@ -180,8 +185,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     onOpenRecentlyModified: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => const CategoryFilesScreen(
-                          title: 'Recently modified',
+                        builder: (_) => CategoryFilesScreen(
+                          title: l10n.recentlyModifiedTitle,
                           category: FileCategory.recent,
                           mode: CategoryQueryMode.recentlyModified,
                         ),
@@ -190,7 +195,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   _StorageAnalysisCard(volumes: overview.volumes),
-                  SizedBox(height: MediaQuery.paddingOf(context).bottom + AppSpacing.xl),
+                  SizedBox(
+                    height: MediaQuery.paddingOf(context).bottom + AppSpacing.xl,
+                  ),
                 ],
               ),
             ),
@@ -230,14 +237,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     StorageOverviewController overview,
     AttachedUsbHardware device,
   ) async {
+    final l10n = context.l10n;
     try {
       final mounted = await overview.mountUsbDevice(device.deviceId);
       if (!context.mounted) return;
       if (mounted.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No readable FAT32 or NTFS partitions found on USB drive.'),
-          ),
+          SnackBar(content: Text(l10n.noReadablePartitionsSnack)),
         );
         return;
       }
@@ -297,6 +303,7 @@ class _PermissionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Card(
       color: theme.colorScheme.primaryContainer,
       child: Padding(
@@ -313,14 +320,14 @@ class _PermissionCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'All files access needed',
+                    l10n.allFilesAccessNeeded,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: theme.colorScheme.onPrimaryContainer,
                     ),
                   ),
                   Text(
-                    'Allow access to browse and manage internal storage folders.',
+                    l10n.allFilesAccessMessage,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onPrimaryContainer,
                     ),
@@ -331,7 +338,7 @@ class _PermissionCard extends StatelessWidget {
             const SizedBox(width: AppSpacing.xs),
             FilledButton(
               onPressed: onGrantAllFiles,
-              child: const Text('Allow'),
+              child: Text(l10n.allowButton),
             ),
           ],
         ),
@@ -356,6 +363,7 @@ class _UsbConnectCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Card(
       color: theme.colorScheme.secondaryContainer,
       child: Padding(
@@ -383,10 +391,10 @@ class _UsbConnectCard extends StatelessWidget {
                       ),
                       Text(
                         device.hasUaspOnlyInterface
-                            ? 'UASP-only transport detected (BOT required)'
+                            ? l10n.usbUaspOnlyWarning
                             : (isMounting
-                                ? 'NTFS — Checking partitions & filesystem health...'
-                                : 'Unmounted USB OTG drive (e.g., NTFS) — tap to access'),
+                                ? l10n.usbCheckingPartitions
+                                : l10n.usbUnmountedHint),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSecondaryContainer,
                         ),
@@ -398,13 +406,20 @@ class _UsbConnectCard extends StatelessWidget {
                   onPressed: (device.hasUaspOnlyInterface || isMounting)
                       ? null
                       : onMount,
-                  child: isMounting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Mount'),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: isMounting
+                        ? const SizedBox(
+                            key: ValueKey('usb_mounting_spinner'),
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            l10n.mountButton,
+                            key: const ValueKey('usb_mount_text'),
+                          ),
+                  ),
                 ),
               ],
             ),
@@ -443,46 +458,52 @@ class _StorageListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final Widget content;
+
     if (isLoading && volumes.isEmpty) {
-      return const Card(
-        child: Padding(
-          padding: EdgeInsets.all(AppSpacing.lg),
-          child: Center(child: CircularProgressIndicator.adaptive()),
-        ),
+      content = const StorageVolumeShimmerCard(
+        key: ValueKey('storage_loading_shimmer'),
       );
-    }
-
-    if (volumes.isEmpty) {
-      return const Card(
+    } else if (volumes.isEmpty) {
+      content = Card(
+        key: const ValueKey('storage_empty_card'),
         child: ListTile(
-          leading: Icon(Icons.sd_storage_outlined),
-          title: Text('No storage volumes detected'),
-          subtitle: Text(
-            'Pull down to refresh or link a folder via Storage Access Framework.',
-          ),
+          leading: const Icon(Icons.sd_storage_outlined),
+          title: Text(l10n.noStorageDetectedTitle),
+          subtitle: Text(l10n.noStorageDetectedSubtitle),
+        ),
+      );
+    } else {
+      content = Card(
+        key: const ValueKey('storage_populated_card'),
+        child: Column(
+          children: [
+            for (int i = 0; i < volumes.length; i++) ...[
+              _StorageVolumeRow(
+                volume: volumes[i],
+                isEjecting:
+                    isEjectingDevice?.call(volumes[i].usbDeviceId) ?? false,
+                onTap: () => onOpenVolume(volumes[i]),
+                onInspectHealth: volumes[i].isNtfs && onInspectVolumeHealth != null
+                    ? () => onInspectVolumeHealth!(volumes[i])
+                    : null,
+                onEject: volumes[i].isUsb && volumes[i].usbDeviceId != null
+                    ? () => onEjectVolume(volumes[i])
+                    : null,
+              ),
+              if (i < volumes.length - 1) const Divider(height: 1, indent: 68),
+            ],
+          ],
         ),
       );
     }
 
-    return Card(
-      child: Column(
-        children: [
-          for (int i = 0; i < volumes.length; i++) ...[
-            _StorageVolumeRow(
-              volume: volumes[i],
-              isEjecting: isEjectingDevice?.call(volumes[i].usbDeviceId) ?? false,
-              onTap: () => onOpenVolume(volumes[i]),
-              onInspectHealth: volumes[i].isNtfs && onInspectVolumeHealth != null
-                  ? () => onInspectVolumeHealth!(volumes[i])
-                  : null,
-              onEject: volumes[i].isUsb && volumes[i].usbDeviceId != null
-                  ? () => onEjectVolume(volumes[i])
-                  : null,
-            ),
-            if (i < volumes.length - 1) const Divider(height: 1, indent: 68),
-          ],
-        ],
-      ),
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: content,
     );
   }
 }
@@ -505,24 +526,18 @@ class _StorageVolumeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final icon = volume.isUsb
         ? Icons.usb_rounded
         : (volume.isSdCard
             ? Icons.sd_card_rounded
             : Icons.smartphone_rounded);
 
-    final statusLabel = volume.isNtfs
-        ? volume.ntfsStatusLabel
-        : switch (volume.status) {
-            VolumeConnectionStatus.mounted => 'Connected',
-            VolumeConnectionStatus.requiresPermission => 'Tap to grant access',
-            VolumeConnectionStatus.readOnly => 'Read-Only',
-            VolumeConnectionStatus.unsupported => 'Unsupported',
-            VolumeConnectionStatus.disconnected => 'Disconnected',
-          };
+    final statusLabel = volume.localizedConnectionStatus(l10n);
 
-    return InkWell(
+    return AppTapScale(
       borderRadius: BorderRadius.circular(20),
+      pressedScale: 0.985,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -576,9 +591,21 @@ class _StorageVolumeRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   if (volume.hasVerifiedCapacity) ...[
                     Text(
-                      '${Formatters.formatBytes(volume.usedBytes)} / '
-                      '${Formatters.formatBytes(volume.totalBytes)} · '
-                      '${Formatters.formatBytes(volume.freeBytes)} free · $statusLabel',
+                      l10n.volumeCapacityStatus(
+                        Formatters.formatBytes(
+                          volume.usedBytes,
+                          unavailableLabel: l10n.unavailableLabel,
+                        ),
+                        Formatters.formatBytes(
+                          volume.totalBytes,
+                          unavailableLabel: l10n.unavailableLabel,
+                        ),
+                        Formatters.formatBytes(
+                          volume.freeBytes,
+                          unavailableLabel: l10n.unavailableLabel,
+                        ),
+                        statusLabel,
+                      ),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: volume.isReadOnly && volume.isNtfs
                             ? theme.colorScheme.error
@@ -600,7 +627,9 @@ class _StorageVolumeRow extends StatelessWidget {
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  if (volume.isNtfs && volume.isReadOnly && onInspectHealth != null) ...[
+                  if (volume.isNtfs &&
+                      volume.isReadOnly &&
+                      onInspectHealth != null) ...[
                     const SizedBox(height: 6),
                     InkWell(
                       onTap: onInspectHealth,
@@ -608,7 +637,7 @@ class _StorageVolumeRow extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
-                          'View NTFS health & Windows recovery guide (chkdsk /f)',
+                          l10n.viewNtfsHealthLink,
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.primary,
                             fontWeight: FontWeight.w600,
@@ -622,7 +651,9 @@ class _StorageVolumeRow extends StatelessWidget {
             ),
             if (onEject != null)
               IconButton(
-                tooltip: isEjecting ? 'Safely ejecting...' : 'Safely eject USB',
+                tooltip: isEjecting
+                    ? l10n.safelyEjectingTooltip
+                    : l10n.safelyEjectUsbTooltip,
                 icon: isEjecting
                     ? const SizedBox(
                         width: 18,
@@ -644,65 +675,73 @@ class _CategoriesGrid extends StatelessWidget {
 
   const _CategoriesGrid({required this.onTapCategory});
 
-  static const _items = [
-    (label: 'Images', cat: FileCategory.images, icon: Icons.image_rounded, color: Color(0xFFE53935)),
-    (label: 'Videos', cat: FileCategory.videos, icon: Icons.movie_rounded, color: Color(0xFF8E24AA)),
-    (label: 'Audio', cat: FileCategory.audio, icon: Icons.audiotrack_rounded, color: Color(0xFF00897B)),
-    (label: 'Documents', cat: FileCategory.documents, icon: Icons.description_rounded, color: Color(0xFF1E88E5)),
-    (label: 'Downloads', cat: FileCategory.downloads, icon: Icons.download_rounded, color: Color(0xFF039BE5)),
-    (label: 'APKs', cat: FileCategory.apks, icon: Icons.android_rounded, color: Color(0xFF43A047)),
-    (label: 'Archives', cat: FileCategory.archives, icon: Icons.folder_zip_rounded, color: Color(0xFFFB8C00)),
-    (label: 'Recent', cat: FileCategory.recent, icon: Icons.schedule_rounded, color: Color(0xFF546E7A)),
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final items = [
+      (label: l10n.categoryImages, cat: FileCategory.images, icon: Icons.image_rounded, color: const Color(0xFFE53935)),
+      (label: l10n.categoryVideos, cat: FileCategory.videos, icon: Icons.movie_rounded, color: const Color(0xFF8E24AA)),
+      (label: l10n.categoryAudio, cat: FileCategory.audio, icon: Icons.audiotrack_rounded, color: const Color(0xFF00897B)),
+      (label: l10n.categoryDocuments, cat: FileCategory.documents, icon: Icons.description_rounded, color: const Color(0xFF1E88E5)),
+      (label: l10n.categoryDownloads, cat: FileCategory.downloads, icon: Icons.download_rounded, color: const Color(0xFF039BE5)),
+      (label: l10n.categoryApks, cat: FileCategory.apks, icon: Icons.android_rounded, color: const Color(0xFF43A047)),
+      (label: l10n.categoryArchives, cat: FileCategory.archives, icon: Icons.folder_zip_rounded, color: const Color(0xFFFB8C00)),
+      (label: l10n.categoryRecent, cat: FileCategory.recent, icon: Icons.schedule_rounded, color: const Color(0xFF546E7A)),
+    ];
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final crossAxisCount = constraints.maxWidth >= 600 ? 8 : 4;
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _items.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                mainAxisSpacing: AppSpacing.sm,
-                crossAxisSpacing: AppSpacing.xs,
-                childAspectRatio: 0.9,
-              ),
-              itemBuilder: (context, idx) {
-                final item = _items[idx];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => onTapCategory(item.label, item.cat),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: item.color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(item.icon, color: item.color),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
+            return AnimationLimiter(
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: items.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  mainAxisSpacing: AppSpacing.sm,
+                  crossAxisSpacing: AppSpacing.xs,
+                  childAspectRatio: 0.9,
+                ),
+                itemBuilder: (context, idx) {
+                  final item = items[idx];
+                  return AppStaggeredItem.grid(
+                    index: idx,
+                    columnCount: crossAxisCount,
+                    child: AppTapScale(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => onTapCategory(item.label, item.cat),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: item.color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(14),
                             ),
+                            child: Icon(item.icon, color: item.color),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(fontWeight: FontWeight.w500),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  );
+                },
+              ),
             );
           },
         ),
@@ -732,33 +771,34 @@ class _QuickAccessCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Card(
       child: Column(
         children: [
           ListTile(
             leading: const Icon(Icons.history_rounded),
-            title: const Text('Recent files'),
-            trailing: Text('$recentCount cached'),
+            title: Text(l10n.recentFilesTitle),
+            trailing: Text(l10n.recentCountCached(recentCount)),
             onTap: onOpenRecent,
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
             leading: const Icon(Icons.star_rounded, color: Colors.amber),
-            title: const Text('Favorites'),
+            title: Text(l10n.favoritesTitle),
             trailing: Text('$favoritesCount'),
             onTap: onOpenFavorites,
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
             leading: const Icon(Icons.data_usage_rounded),
-            title: const Text('Large files'),
-            trailing: Text('>$largeThresholdMb MB'),
+            title: Text(l10n.largeFilesTitle),
+            trailing: Text(l10n.largeThresholdLabel(largeThresholdMb)),
             onTap: onOpenLargeFiles,
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
             leading: const Icon(Icons.edit_calendar_rounded),
-            title: const Text('Recently modified'),
+            title: Text(l10n.recentlyModifiedTitle),
             onTap: onOpenRecentlyModified,
           ),
         ],
@@ -778,6 +818,7 @@ class _StorageAnalysisCard extends StatelessWidget {
     if (verifiedVolumes.isEmpty) {
       return const SizedBox.shrink();
     }
+    final l10n = context.l10n;
     final total = verifiedVolumes.fold<int>(0, (s, v) => s + (v.totalBytes ?? 0));
     final used = verifiedVolumes.fold<int>(0, (s, v) => s + (v.usedBytes ?? 0));
     final free = verifiedVolumes.fold<int>(0, (s, v) => s + (v.freeBytes ?? 0));
@@ -789,15 +830,28 @@ class _StorageAnalysisCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Analyze storage',
+              l10n.analyzeStorageTitle,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              '${Formatters.formatBytes(used)} used of ${Formatters.formatBytes(total)} '
-              '(${Formatters.formatBytes(free)} available across ${verifiedVolumes.length} mounted volume${verifiedVolumes.length == 1 ? '' : 's'})',
+              l10n.analyzeStorageSummary(
+                Formatters.formatBytes(
+                  used,
+                  unavailableLabel: l10n.unavailableLabel,
+                ),
+                Formatters.formatBytes(
+                  total,
+                  unavailableLabel: l10n.unavailableLabel,
+                ),
+                Formatters.formatBytes(
+                  free,
+                  unavailableLabel: l10n.unavailableLabel,
+                ),
+                verifiedVolumes.length,
+              ),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),

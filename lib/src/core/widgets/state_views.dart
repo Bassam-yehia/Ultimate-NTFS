@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:shimmer/shimmer.dart';
 
 import '../constants/app_spacing.dart';
+import '../l10n/l10n_extensions.dart';
 
 /// Empty state widget following the 4-state UI standard.
 class EmptyStateView extends StatelessWidget {
@@ -61,13 +63,13 @@ class EmptyStateView extends StatelessWidget {
 
 /// Error state widget with explicit retry action.
 class ErrorStateView extends StatelessWidget {
-  final String title;
+  final String? title;
   final String message;
   final VoidCallback? onRetry;
 
   const ErrorStateView({
     super.key,
-    this.title = 'Could not load storage',
+    this.title,
     required this.message,
     this.onRetry,
   });
@@ -75,6 +77,7 @@ class ErrorStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
@@ -88,7 +91,7 @@ class ErrorStateView extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.md),
             Text(
-              title,
+              title ?? l10n.couldNotLoadStorageTitle,
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -107,7 +110,7 @@ class ErrorStateView extends StatelessWidget {
               FilledButton.tonalIcon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry'),
+                label: Text(l10n.retryButton),
               ),
             ],
           ],
@@ -117,7 +120,7 @@ class ErrorStateView extends StatelessWidget {
   }
 }
 
-/// Lightweight loading placeholder list.
+/// Shimmer loading skeleton matching file list rows (icon + title + metadata bars).
 class LoadingListPlaceholder extends StatelessWidget {
   final int itemCount;
 
@@ -125,17 +128,198 @@ class LoadingListPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surfaceContainerHighest;
-    return ListView.separated(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      itemCount: itemCount,
-      separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (_, _) => Container(
-        height: 64,
-        decoration: BoxDecoration(
-          color: surface.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(16),
+    return _ShimmerWrapper(
+      child: ListView.separated(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        itemCount: itemCount,
+        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+        itemBuilder: (context, index) => _ShimmerFileRow(isOdd: index.isOdd),
+      ),
+    );
+  }
+}
+
+/// Shimmer loading skeleton matching folder grid cards.
+class LoadingGridPlaceholder extends StatelessWidget {
+  final int crossAxisCount;
+  final int itemCount;
+
+  const LoadingGridPlaceholder({
+    super.key,
+    this.crossAxisCount = 3,
+    this.itemCount = 9,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = Theme.of(context).colorScheme.surfaceContainerHighest;
+    return _ShimmerWrapper(
+      child: GridView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount,
+          mainAxisSpacing: AppSpacing.sm,
+          crossAxisSpacing: AppSpacing.sm,
+          childAspectRatio: 0.88,
         ),
+        itemCount: itemCount,
+        itemBuilder: (_, _) => Container(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: baseColor.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _SkeletonBox(width: 48, height: 48, radius: 14),
+              SizedBox(height: AppSpacing.sm),
+              _SkeletonBox(width: 72, height: 12, radius: 6),
+              SizedBox(height: 6),
+              _SkeletonBox(width: 46, height: 10, radius: 5),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shimmer placeholder card used on Home screen while scanning storage volumes.
+class StorageVolumeShimmerCard extends StatelessWidget {
+  const StorageVolumeShimmerCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      child: _ShimmerWrapper(
+        child: Padding(
+          padding: EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            children: [
+              _ShimmerVolumeRow(),
+              SizedBox(height: AppSpacing.md),
+              Divider(height: 1),
+              SizedBox(height: AppSpacing.md),
+              _ShimmerVolumeRow(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShimmerWrapper extends StatelessWidget {
+  final Widget child;
+
+  const _ShimmerWrapper({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final baseColor = isDark
+        ? theme.colorScheme.surfaceContainerHighest
+        : theme.colorScheme.surfaceContainerHighest;
+    final highlightColor = isDark
+        ? theme.colorScheme.surfaceContainerHigh
+        : theme.colorScheme.surface;
+
+    return Shimmer.fromColors(
+      baseColor: baseColor.withValues(alpha: 0.72),
+      highlightColor: highlightColor.withValues(alpha: 0.95),
+      enabled: !MediaQuery.disableAnimationsOf(context),
+      direction: context.isRtl ? ShimmerDirection.rtl : ShimmerDirection.ltr,
+      period: const Duration(milliseconds: 1350),
+      child: child,
+    );
+  }
+}
+
+class _ShimmerFileRow extends StatelessWidget {
+  final bool isOdd;
+
+  const _ShimmerFileRow({required this.isOdd});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 58,
+      child: Row(
+        children: [
+          const _SkeletonBox(width: 44, height: 44, radius: 14),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FractionallySizedBox(
+                  widthFactor: isOdd ? 0.56 : 0.72,
+                  child: const _SkeletonBox(height: 14, radius: 7),
+                ),
+                const SizedBox(height: 8),
+                FractionallySizedBox(
+                  widthFactor: isOdd ? 0.36 : 0.44,
+                  child: const _SkeletonBox(height: 10, radius: 5),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShimmerVolumeRow extends StatelessWidget {
+  const _ShimmerVolumeRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      children: [
+        _SkeletonBox(width: 44, height: 44, radius: 14),
+        SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SkeletonBox(width: 150, height: 14, radius: 7),
+              SizedBox(height: 8),
+              _SkeletonBox(width: 210, height: 10, radius: 5),
+              SizedBox(height: 8),
+              _SkeletonBox(height: 5, radius: 4),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SkeletonBox extends StatelessWidget {
+  final double? width;
+  final double height;
+  final double radius;
+
+  const _SkeletonBox({
+    this.width,
+    required this.height,
+    required this.radius,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width ?? double.infinity,
+      height: height,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(radius),
       ),
     );
   }

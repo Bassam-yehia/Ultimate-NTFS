@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import '../../core/errors/storage_exception.dart';
 import '../data/native_storage_bridge.dart';
@@ -14,10 +15,15 @@ class StorageRepository {
   final SafStorageProvider safProvider;
   final List<StorageProvider> _providers;
 
+  /// Optional hook invoked right before opening an external Android permission
+  /// dialog, SAF picker, or third-party chooser so App Lock won't falsely trigger.
+  VoidCallback? onSystemPromptLaunched;
+
   StorageRepository({
     required this.bridge,
     required this.safProvider,
     required List<StorageProvider> providers,
+    this.onSystemPromptLaunched,
   }) : _providers = List.unmodifiable(providers);
 
   StorageProvider providerFor(StorageVolumeInfo volume) {
@@ -149,6 +155,7 @@ class StorageRepository {
     int deviceId, {
     bool forceReadWriteNtfs = false,
   }) async {
+    onSystemPromptLaunched?.call();
     final granted = await bridge.requestUsbPermission(deviceId);
     if (!granted) {
       throw const StorageException(
@@ -167,10 +174,12 @@ class StorageRepository {
   }
 
   Future<StorageVolumeInfo?> linkSafDirectory({String? initialUri}) {
+    onSystemPromptLaunched?.call();
     return safProvider.linkNewDirectory(initialUri: initialUri);
   }
 
   Future<StorageVolumeInfo?> linkSafForOsVolume(StorageVolumeInfo volume) async {
+    onSystemPromptLaunched?.call();
     final uri = await bridge.requestSafTreeForOsVolume(volume.id);
     if (uri == null || uri.isEmpty) return null;
     return safProvider.registerPersistedTreeUri(
@@ -183,6 +192,7 @@ class StorageRepository {
   }
 
   Future<void> openExternal(FileEntry entry) {
+    onSystemPromptLaunched?.call();
     return bridge.openExternalFile(
       volumeId: entry.volumeId,
       path: entry.path,
@@ -192,6 +202,7 @@ class StorageRepository {
   }
 
   Future<void> shareEntries(List<FileEntry> entries) {
+    onSystemPromptLaunched?.call();
     return bridge.shareFiles(entries);
   }
 
